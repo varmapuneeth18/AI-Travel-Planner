@@ -116,3 +116,29 @@ def test_missing_essentials():
     assert TripIntent(days=3, destinations=["Paris"]).missing_essentials() is None
     assert TripIntent(days=3, origin="x").mode == "discover"
     assert TripIntent(days=3, destinations=["a", "b"]).mode == "compare"
+
+
+def test_country_aliases_and_nearest_tiebreak():
+    santa_cruz = [
+        {
+            "name": "Santa Cruz",
+            "country": "Bolivia",
+            "admin1": "Santa Cruz",
+            "latitude": -17.8,
+            "longitude": -63.2,
+            "population": 1_500_000,
+        },
+        {
+            "name": "Santa Cruz",
+            "country": "United States",
+            "admin1": "California",
+            "latitude": 36.97,
+            "longitude": -122.03,
+            "population": 62_000,
+        },
+    ]
+    # "USA" must match "United States" even though Bolivia is far more populous
+    assert pick_best_place(santa_cruz, ["USA"])["country"] == "United States"
+    # no usable hint: nearest to the origin wins over population
+    assert pick_best_place(santa_cruz, [""], near=(37.34, -121.89))["country"] == "United States"
+    assert pick_best_place(santa_cruz, [""])["country"] == "Bolivia"

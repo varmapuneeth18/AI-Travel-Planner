@@ -12,7 +12,7 @@ from app.tools import geo, weather, web_search
 class Toolbox:
     """Network-backed helpers. Tests swap these for deterministic fakes."""
 
-    geocode: Callable[[str, str], Awaitable[geo.Place | None]] = geo.geocode
+    geocode: Callable[..., Awaitable[geo.Place | None]] = geo.geocode
     route: Callable[[float, float, float, float], Awaitable[tuple[float, float] | None]] = (
         geo.driving_route
     )

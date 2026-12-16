@@ -6,7 +6,7 @@ from functools import lru_cache
 
 @lru_cache(maxsize=256)
 def _search(query: str, max_results: int) -> tuple[tuple[str, str, str], ...]:
-    from duckduckgo_search import DDGS
+    from ddgs import DDGS
 
     with DDGS() as ddgs:
         rows = list(ddgs.text(query, max_results=max_results))

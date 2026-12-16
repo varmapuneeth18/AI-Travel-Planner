@@ -50,7 +50,7 @@ chat message ─▶ parse intent ─▶ [missing days/origin? ─▶ ask a quest
 ```
 
 Orchestrated with LangGraph (`backend/app/pipeline/graph.py`); every LLM call returns a
-schema-validated object (forced tool use, one automatic repair retry).
+schema-validated object (tool use with the pydantic JSON schema, one automatic repair retry).
 See [docs/architecture.md](docs/architecture.md).
 
 ## Quick start

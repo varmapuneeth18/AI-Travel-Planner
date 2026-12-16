@@ -11,17 +11,28 @@ from app.tools.weather import resolve_window
 SYSTEM = """You are a well-travelled trip scout. Propose destinations for this traveler.
 Costs must be realistic ESTIMATES in {currency}. `transport_round_trip_per_person` is the
 round-trip fare/fuel share from the origin. `daily_cost_per_person` covers lodging share, food,
-local transport and activities at a moderate level. Only use transport modes the traveler allows.
+local transport and activities. Price it at the level THIS traveler can afford (see the
+affordable per-person-per-day figure in the brief): if it is tight, assume budget stays, casual
+food and free activities rather than a moderate tourist spend, and prefer places where that works. Only use transport modes the traveler allows.
 Favour variety (different kinds of places) and genuine fit with their interests and constraints.
 Use geocodable names (a real city/town/park gateway) with its country."""
 
 
+def affordable_per_person_day(intent: TripIntent) -> float | None:
+    if not (intent.budget_total and intent.days):
+        return None
+    return intent.budget_total / max(intent.travelers, 1) / intent.days
+
+
 def _brief(intent: TripIntent) -> str:
+    pp = affordable_per_person_day(intent)
     parts = [
         f"Origin: {intent.origin or 'unknown'}",
         f"Days: {intent.days}",
         f"Travelers: {intent.travelers}",
         f"Budget total ({intent.budget_currency}): {intent.budget_total or 'not stated'}",
+        f"Affordable all-in per person per day ({intent.budget_currency}): "
+        f"{f'{pp:.0f}' if pp else 'not constrained'}",
         f"Max distance km: {intent.max_distance_km or 'none'}",
         f"Max one-way hours: {intent.max_travel_hours or 'none'}",
         f"Allowed transport: {', '.join(intent.transport_modes) or 'any'}",
@@ -56,11 +67,14 @@ async def enrich(
     """Attach coordinates, real distance/travel time, weather and web snippets."""
     tools = deps.tools
     origin = await tools.geocode(intent.origin, "") if intent.origin else None
+    # With a range limit, ambiguous names (Santa Cruz, Paris...) should resolve near the origin.
+    limited = bool(intent.max_distance_km or intent.max_travel_hours)
+    near = (origin.lat, origin.lon) if origin and limited else None
     window = resolve_window(intent.start_date, intent.travel_month, intent.days or 1)
 
     async def one(p: CandidateProposal) -> Candidate:
         cand = Candidate(proposal=p)
-        place = await tools.geocode(f"{p.name}", p.country)
+        place = await tools.geocode(p.name, p.country, near=near)
         snippets_task = tools.search(f"best things to do in {p.name} {p.country}", 4)
         if place:
             cand.lat, cand.lon = place.lat, place.lon

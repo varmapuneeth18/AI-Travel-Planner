@@ -14,6 +14,8 @@ from app.schemas.trip import (
     TripOption,
 )
 
+MAX_ATTEMPTS = 3
+
 STYLES = [
     (
         "Best overall",
@@ -121,7 +123,8 @@ async def build_option(
     feedback = ""
     draft: OptionDraft | None = None
     budget: Budget | None = None
-    for attempt in range(2):
+    best: tuple[OptionDraft, Budget] | None = None
+    for _ in range(MAX_ATTEMPTS):
         parts = [_brief(intent), "", _context(cand)]
         if style:
             parts.append(f"Style for this option: {style[0]} — {style[1]}")
@@ -132,6 +135,15 @@ async def build_option(
             )
         if instruction:
             parts.append(f"Traveler's change request: {instruction}")
+        if intent.budget_total and intent.days:
+            left = intent.budget_total - (transport_pp or 0) * intent.travelers
+            per = left / max(intent.travelers, 1) / intent.days
+            parts.append(
+                f"Budget guidance: after travel, about {left:.0f} {intent.budget_currency} remain "
+                f"for the whole group, i.e. ~{per:.0f} per person per day for stay, food, "
+                f"activities and local transport. Aim for ~90% of that; use free/cheap options "
+                f"and budget stays where needed."
+            )
         if feedback:
             parts.append(feedback)
         if transport_pp is None and intent.origin is None:
@@ -147,13 +159,18 @@ async def build_option(
             schema=OptionDraft,
         )
         budget = compute_budget(intent, draft, transport_pp)
-        if budget.within_budget is not False or attempt == 1:
+        if best is None or budget.total < best[1].total:
+            best = (draft, budget)
+        if budget.within_budget is not False:
             break
+        lines = "; ".join(f"{line.label} {line.amount:.0f}" for line in budget.lines)
         feedback = (
-            f"Your last draft cost about {budget.total:.0f} {budget.currency} but the limit is "
-            f"{budget.budget_limit:.0f}. Rewrite it to fit: cheaper stays/food/activities, "
-            "keep the same destination."
+            f"Your last draft cost {budget.total:.0f} {budget.currency} ({lines}) but the limit is "
+            f"{budget.budget_limit:.0f}: cut at least {budget.over_by:.0f}. Rewrite with a cheaper "
+            "stay, simpler meals and more free activities, keeping the same destination."
         )
+    assert best is not None
+    draft, budget = best  # cheapest attempt, which is the one that fits if any did
     assert draft is not None and budget is not None
 
     warnings: list[str] = []

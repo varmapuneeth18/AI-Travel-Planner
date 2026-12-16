@@ -60,7 +60,7 @@ PLACES = {
 }
 
 
-async def fake_geocode(query, hint=""):
+async def fake_geocode(query, hint="", near=None):
     return PLACES.get(query.split(",")[0].strip().lower())
 
 

@@ -35,28 +35,56 @@ def _cached(key: tuple):
     return None
 
 
-def pick_best_place(results: list[dict], hints: list[str]) -> dict | None:
-    """Choose the geocoding hit whose region/country best matches the user's hints."""
+_ALIASES = {
+    "usa": "united states", "us": "united states", "u.s.": "united states",
+    "u.s.a.": "united states", "america": "united states",
+    "uk": "united kingdom", "u.k.": "united kingdom", "england": "united kingdom",
+    "scotland": "united kingdom", "wales": "united kingdom",
+    "uae": "united arab emirates", "holland": "netherlands", "czechia": "czech republic",
+}  # fmt: skip
+
+
+def normalize_hint(hint: str) -> str:
+    h = hint.strip().lower()
+    return _ALIASES.get(h, h)
+
+
+def pick_best_place(
+    results: list[dict], hints: list[str], near: tuple[float, float] | None = None
+) -> dict | None:
+    """Choose the geocoding hit that best matches the hints.
+
+    Ties (no hint matched) go to the hit closest to `near` when given, else the most populous.
+    """
     if not results:
         return None
-    hints = [h.strip().lower() for h in hints if h.strip()]
+    hints = [normalize_hint(h) for h in hints if h.strip()]
 
     def score(r: dict) -> tuple[int, float]:
         haystack = " ".join(
             str(r.get(k, "")).lower() for k in ("admin1", "admin2", "country", "country_code")
         )
         matched = sum(1 for h in hints if h in haystack)
+        if near is not None:
+            return (matched, -haversine_km(near[0], near[1], r["latitude"], r["longitude"]))
         return (matched, float(r.get("population") or 0))
 
     return max(results, key=score)
 
 
-async def geocode(query: str, country_hint: str = "") -> Place | None:
+async def geocode(
+    query: str, country_hint: str = "", near: tuple[float, float] | None = None
+) -> Place | None:
     parts = [p for p in query.split(",") if p.strip()]
     if not parts:
         return None
     name, hints = parts[0].strip(), [*parts[1:], country_hint]
-    key = ("geo", name.lower(), tuple(h.lower() for h in hints))
+    key = (
+        "geo",
+        name.lower(),
+        tuple(h.lower() for h in hints),
+        near and (round(near[0], 1), round(near[1], 1)),
+    )
     cached = _cached(key)
     if cached is not None:
         return cached if isinstance(cached, Place) else None
@@ -64,7 +92,7 @@ async def geocode(query: str, country_hint: str = "") -> Place | None:
         async with httpx.AsyncClient(timeout=8) as client:
             resp = await client.get(_GEOCODE_URL, params={"name": name, "count": 10})
             resp.raise_for_status()
-            best = pick_best_place(resp.json().get("results") or [], hints)
+            best = pick_best_place(resp.json().get("results") or [], hints, near)
     except (httpx.HTTPError, ValueError):
         return None
     place = (

@@ -80,10 +80,10 @@ class AnthropicLLM:
             resp = await self.client.messages.create(  # type: ignore[call-overload]
                 model=self.model,
                 max_tokens=max_tokens or settings.max_output_tokens,
-                system=system,
+                # This model rejects forced tool_choice, so use auto and instruct it instead.
+                system=f"{system}\n\nAnswer ONLY by calling the `respond` tool exactly once.",
                 messages=messages,
                 tools=[tool],  # type: ignore[list-item]
-                tool_choice={"type": "tool", "name": "respond"},
             )
             latency = (time.perf_counter() - started) * 1000
             trace = current_trace()
@@ -104,8 +104,8 @@ class AnthropicLLM:
                     {"role": "user", "content": user},
                     {
                         "role": "user",
-                        "content": f"Your previous answer was invalid: {last_error}\n"
-                        "Return a corrected, complete answer.",
+                        "content": f"Your previous answer was unusable: {last_error}\n"
+                        "Call the `respond` tool with a corrected, complete answer.",
                     },
                 ]
                 continue

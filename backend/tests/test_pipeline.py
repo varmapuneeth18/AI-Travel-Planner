@@ -70,7 +70,7 @@ async def test_over_budget_triggers_one_rewrite(make_deps):
     state = await run_graph(deps, PState(message="x"))
     build_calls = [c for c in deps.llm.calls if c[0] == "build_option"]
     assert len(build_calls) >= 4  # 3 styles + at least one rewrite
-    assert any("limit is" in prompt for _, prompt in build_calls)  # feedback was sent
+    assert any("cut at least" in prompt for _, prompt in build_calls)  # feedback was sent
     assert any(o.budget.within_budget for o in state["options"])
 
 
@@ -170,3 +170,21 @@ async def test_session_persists_and_run_is_logged(make_deps, intent_discover, tm
 
     runs = json.loads((tmp_path / "runs.json").read_text())
     assert runs[-1]["run_id"] == res.run_id and runs[-1]["status"] == "completed"
+
+
+async def test_keeps_cheapest_attempt_when_none_fit(make_deps):
+    intent = TripIntent(
+        origin="San Jose, CA", days=2, travelers=1, budget_total=50, destinations=["Santa Cruz"]
+    )
+    prices = iter([900, 500, 700] * 4)
+    deps = make_deps(
+        llm_for(
+            intent,
+            names=("Santa Cruz",),
+            OptionDraft=lambda u: make_draft(2, stay_price=next(prices)),
+        )
+    )
+    state = await run_graph(deps, PState(message="x"))
+    # three attempts per option; each option keeps the 500/night draft, not the last (700)
+    assert all(o.draft.stays[0].price_per_night == 500 for o in state["options"])
+    assert all("over your budget" in " ".join(o.warnings) for o in state["options"])
