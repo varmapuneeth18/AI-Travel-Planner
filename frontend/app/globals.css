@@ -70,3 +70,8 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: #d97706;
 }
+@media print {
+  body { background: #fff; color: #000; }
+  .no-print { display: none !important; }
+  article { color: #000; }
+}

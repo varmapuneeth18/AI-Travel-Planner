@@ -1,14 +1,14 @@
-FROM python:3.11-slim
+FROM python:3.12-slim
 
-WORKDIR /app
+WORKDIR /app/backend
 
-COPY backend/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+COPY backend/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 
-COPY backend /app/backend
-COPY logs /app/logs
+COPY backend/app ./app
 
-ENV PYTHONPATH=/app/backend
-ENV PORT=8080
+ENV LOGS_DIR=/tmp/logs \
+    PORT=8080
+# ANTHROPIC_API_KEY must be supplied at runtime (never baked into the image).
 
-CMD ["uvicorn", "app.api.main:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["sh", "-c", "uvicorn app.api.main:app --host 0.0.0.0 --port ${PORT}"]

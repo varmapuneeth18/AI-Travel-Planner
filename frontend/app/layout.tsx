@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Trip-Book | Design Your Journey",
-  description: "AI-powered travel planning with 7 specialized agents. Create personalized itineraries with real-time weather, budget breakdowns, and booking links.",
+  title: "AI Travel Planner",
+  description: "Tell the planner how many days you have, your budget and what you enjoy. Get ranked trip options with day-by-day plans and cost estimates.",
 };
 
 export default function RootLayout({

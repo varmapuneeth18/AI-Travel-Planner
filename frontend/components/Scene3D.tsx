@@ -4,6 +4,18 @@ import { OrbitControls, Stars, Float, Text, Sparkles } from '@react-three/drei';
 import { useRef, useState, Suspense, useMemo } from 'react';
 import * as THREE from 'three';
 
+// Seeded PRNG: keeps render pure and the globe identical on every load.
+function mulberry32(seed: number) {
+    let a = seed;
+    return () => {
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+const rand = mulberry32(2026);
+
 function Earth() {
     const earthRef = useRef<THREE.Group>(null);
     const [hovered, setHover] = useState(false);
@@ -26,9 +38,9 @@ function Earth() {
         // Add land masses (procedural)
         ctx.fillStyle = '#22c55e';
         for (let i = 0; i < 50; i++) {
-            const x = Math.random() * 1024;
-            const y = Math.random() * 512;
-            const size = Math.random() * 100 + 50;
+            const x = rand() * 1024;
+            const y = rand() * 512;
+            const size = rand() * 100 + 50;
             ctx.beginPath();
             ctx.arc(x, y, size, 0, Math.PI * 2);
             ctx.fill();
@@ -37,9 +49,9 @@ function Earth() {
         // Add some green tones
         ctx.fillStyle = '#15803d';
         for (let i = 0; i < 30; i++) {
-            const x = Math.random() * 1024;
-            const y = Math.random() * 512;
-            const size = Math.random() * 60 + 30;
+            const x = rand() * 1024;
+            const y = rand() * 512;
+            const size = rand() * 60 + 30;
             ctx.beginPath();
             ctx.arc(x, y, size, 0, Math.PI * 2);
             ctx.fill();
@@ -151,7 +163,7 @@ function OrbitalRings() {
                     anchorY="middle"
                     letterSpacing={0.1}
                 >
-                    TRIP-BOOK
+                    EXPLORE
                 </Text>
             </group>
         </group>
@@ -165,10 +177,10 @@ function ConnectionPaths() {
     const lines = useMemo(() => {
         const curves = [];
         for (let i = 0; i < count; i++) {
-            const phi1 = Math.random() * Math.PI * 2;
-            const theta1 = Math.random() * Math.PI;
-            const phi2 = Math.random() * Math.PI * 2;
-            const theta2 = Math.random() * Math.PI;
+            const phi1 = rand() * Math.PI * 2;
+            const theta1 = rand() * Math.PI;
+            const phi2 = rand() * Math.PI * 2;
+            const theta2 = rand() * Math.PI;
             const start = new THREE.Vector3().setFromSphericalCoords(radius, theta1, phi1);
             const end = new THREE.Vector3().setFromSphericalCoords(radius, theta2, phi2);
             const mid = start.clone().add(end).multiplyScalar(0.5).normalize().multiplyScalar(radius * 1.4);

@@ -22,17 +22,16 @@ variable "region" {
   default = "us-central1"
 }
 
-resource "google_storage_bucket" "logs" {
-  name                        = "${var.project_id}-travel-planner-logs"
-  location                    = var.region
-  uniform_bucket_level_access = true
+variable "frontend_origin" {
+  type = string
 }
 
-resource "google_firestore_database" "default" {
-  project     = var.project_id
-  name        = "(default)"
-  location_id = var.region
-  type        = "FIRESTORE_NATIVE"
+# Create the secret value yourself: `gcloud secrets versions add anthropic-api-key --data-file=-`
+resource "google_secret_manager_secret" "anthropic" {
+  secret_id = "anthropic-api-key"
+  replication {
+    auto {}
+  }
 }
 
 resource "google_cloud_run_v2_service" "api" {
@@ -42,18 +41,23 @@ resource "google_cloud_run_v2_service" "api" {
   template {
     scaling {
       min_instance_count = 0
-      max_instance_count = 10
+      max_instance_count = 5
     }
 
     containers {
       image = "gcr.io/${var.project_id}/travel-planner-api"
       env {
-        name  = "LOGS_DIR"
-        value = "/app/logs"
+        name  = "CORS_ORIGINS"
+        value = var.frontend_origin
       }
       env {
-        name  = "ENABLE_RAG"
-        value = "true"
+        name = "ANTHROPIC_API_KEY"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.anthropic.secret_id
+            version = "latest"
+          }
+        }
       }
     }
   }

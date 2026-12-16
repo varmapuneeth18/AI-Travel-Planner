@@ -1,20 +1,13 @@
 # Evaluation
 
-The evaluation framework records:
+- **Unit/integration tests** (`backend/tests`, run in CI): fake LLM and fake network tools.
+  Cover budget arithmetic, filters, ranking, clarification, single/compare/discover modes,
+  over-budget rewrite, partial failure, follow-up routing, persistence, SSE streaming.
+- **Live eval** (`experiments/run_eval.py`): sends the prompts in `experiments/dataset.json` to
+  the real model and checks hard properties: parsed days/budget/mode, number of options, a day
+  entry per day, nothing over budget, and a clarifying question for under-specified prompts.
+  Run it after changing any prompt or the model.
+- **Monitoring**: `logs/runs.json` → `dashboard/app.py`.
 
-- Latency per agent and per run
-- Estimated token usage and cost
-- Success/failure rate
-- Retry count
-- Completeness, faithfulness, relevance, hallucination, and retrieval precision
-
-Artifacts are written to:
-
-- `logs/runs.json`
-- `logs/latency.json`
-- `logs/costs.json`
-- `logs/reports/<run_id>.json`
-- `logs/reports/<run_id>.md`
-- `logs/reports/<run_id>.csv`
-
-The scoring layer uses lightweight heuristics today so the project can run locally without extra hosted dependencies, while preserving the interfaces needed for stronger evaluator models later.
+What is *not* evaluated automatically: whether recommendations are good. Read a few outputs
+after prompt changes.

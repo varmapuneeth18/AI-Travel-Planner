@@ -6,57 +6,41 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from charts import load_metrics_frame
-
-ROOT = Path(__file__).resolve().parents[1]
-LOGS_DIR = ROOT / "logs"
-
-
-def read_json(path: Path) -> list[dict]:
-    if not path.exists():
-        return []
-    return json.loads(path.read_text(encoding="utf-8"))
-
+LOGS_DIR = Path(__file__).resolve().parents[1] / "logs"
 
 st.set_page_config(page_title="Travel Planner Monitoring", layout="wide")
-st.title("AI Travel Planner Monitoring Dashboard")
+st.title("AI Travel Planner Monitoring")
 
-latency_records = read_json(LOGS_DIR / "latency.json")
-cost_records = read_json(LOGS_DIR / "costs.json")
-run_records = read_json(LOGS_DIR / "runs.json")
+path = LOGS_DIR / "runs.json"
+runs = json.loads(path.read_text("utf-8")) if path.exists() else []
+if not runs:
+    st.info("No runs yet. Send a request through the app and refresh.")
+    st.stop()
 
-latency_df = load_metrics_frame(latency_records, "latency_ms")
-cost_df = load_metrics_frame(cost_records, "estimated_cost_usd")
+df = pd.DataFrame(runs)
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("Runs", len(df))
+c2.metric("Failure rate", f"{(df['status'] != 'completed').mean():.1%}")
+c3.metric("Median latency (s)", round(df["total_latency_ms"].median() / 1000, 1))
+c4.metric("Avg est. cost / run (USD)", round(df["estimated_cost_usd"].mean(), 4))
 
-col1, col2, col3 = st.columns(3)
-col1.metric("Runs Logged", len(run_records))
-col2.metric(
-    "Average Agent Latency (ms)",
-    round(latency_df["latency_ms"].mean(), 2) if not latency_df.empty else 0,
+st.subheader("Latency per run (s)")
+st.line_chart(df.set_index("at")["total_latency_ms"] / 1000)
+
+st.subheader("Per-stage latency and tokens")
+stages = pd.DataFrame([{"run_id": r["run_id"], **s} for r in runs for s in r.get("stages", [])])
+if not stages.empty:
+    agg = stages.groupby("stage").agg(
+        calls=("calls", "sum"),
+        avg_latency_ms=("latency_ms", "mean"),
+        input_tokens=("input_tokens", "sum"),
+        output_tokens=("output_tokens", "sum"),
+        validation_failures=("failures", "sum"),
+    )
+    st.bar_chart(agg["avg_latency_ms"])
+    st.dataframe(agg)
+
+st.subheader("Recent runs")
+st.dataframe(
+    df.sort_values("at", ascending=False).drop(columns=["stages"]), use_container_width=True
 )
-col3.metric(
-    "Average Agent Cost (USD)",
-    round(cost_df["estimated_cost_usd"].mean(), 4) if not cost_df.empty else 0,
-)
-
-st.subheader("Latency Trends")
-if not latency_df.empty:
-    st.line_chart(latency_df.pivot_table(index="run_id", columns="agent_name", values="latency_ms"))
-else:
-    st.info("No latency records yet.")
-
-st.subheader("Cost Breakdown")
-if not cost_df.empty:
-    st.bar_chart(cost_df.pivot_table(index="agent_name", values="estimated_cost_usd", aggfunc="mean"))
-else:
-    st.info("No cost records yet.")
-
-st.subheader("Failure Rate")
-if run_records:
-    run_df = pd.DataFrame(run_records)
-    if "status" in run_df:
-        failure_rate = (run_df["status"] != "completed").mean()
-        st.metric("Failure Rate", f"{failure_rate:.2%}")
-    st.dataframe(run_df, use_container_width=True)
-else:
-    st.info("No run records yet.")

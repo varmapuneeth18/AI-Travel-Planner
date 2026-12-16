@@ -20,17 +20,10 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push API image (if Dockerfile present)
-        if: hashFiles('services/api/Dockerfile') != ''
+      - name: Build and push API image
         uses: docker/build-push-action@v5
         with:
-          context: ./services/api
+          context: .
+          file: deployment/Dockerfile
           push: true
           tags: ghcr.io/${{ github.repository }}/api:latest
-      - name: Build and push Orchestrator image (if Dockerfile present)
-        if: hashFiles('services/orchestrator/Dockerfile') != ''
-        uses: docker/build-push-action@v5
-        with:
-          context: ./services/orchestrator
-          push: true
-          tags: ghcr.io/${{ github.repository }}/orchestrator:latest

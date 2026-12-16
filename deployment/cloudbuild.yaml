@@ -13,7 +13,10 @@ steps:
       - --region=${_REGION}
       - --platform=managed
       - --allow-unauthenticated
+      - --set-secrets=ANTHROPIC_API_KEY=anthropic-api-key:latest
+      - --set-env-vars=CORS_ORIGINS=${_FRONTEND_ORIGIN}
 substitutions:
   _IMAGE: "gcr.io/$PROJECT_ID/travel-planner-api"
   _SERVICE_NAME: "travel-planner-api"
   _REGION: "us-central1"
+  _FRONTEND_ORIGIN: "https://your-frontend.example.com"

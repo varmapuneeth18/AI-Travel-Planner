@@ -1,0 +1,172 @@
+from __future__ import annotations
+
+import pytest
+from app.pipeline.graph import PState, run_graph
+from app.pipeline.refine import RefineDecision
+from app.schemas.chat import ChatRequest
+from app.schemas.trip import TripIntent
+from app.service import handle_turn
+from app.store import SessionStore
+
+from tests.conftest import FakeLLM, make_draft, proposals
+
+pytestmark = pytest.mark.asyncio
+
+
+def llm_for(intent: TripIntent, names=("Santa Cruz", "Monterey", "Lake Tahoe"), **extra):
+    script = {
+        "TripIntent": lambda u: intent,
+        "CandidateList": lambda u: proposals(*names),
+        "OptionDraft": lambda u: make_draft(intent.days or 2),
+        **extra,
+    }
+    return FakeLLM(**script)
+
+
+async def test_discover_returns_ranked_options(make_deps, intent_discover):
+    deps = make_deps(llm_for(intent_discover))
+    state = await run_graph(deps, PState(message="3 days, beach and food, within 4h of San Jose"))
+    options = state["options"]
+    assert [o.rank for o in options] == [1, 2, 3]
+    assert {o.destination for o in options} == {"Santa Cruz", "Monterey", "Lake Tahoe"}
+    assert all(o.budget.currency == "USD" and o.budget.total > 0 for o in options)
+    assert options[0].score >= options[-1].score
+    assert "3 days" in state["assistant_message"]
+
+
+async def test_missing_days_asks_a_question(make_deps):
+    intent = TripIntent(origin="San Jose, CA", clarifying_question="How many days?")
+    deps = make_deps(llm_for(intent))
+    state = await run_graph(deps, PState(message="somewhere fun"))
+    assert state["needs_clarification"] and state["assistant_message"] == "How many days?"
+    assert not state.get("options")
+    assert all(stage == "parse_intent" for stage, _ in deps.llm.calls)  # stopped early
+
+
+async def test_single_place_gives_three_styles(make_deps):
+    intent = TripIntent(origin="San Jose, CA", destinations=["Santa Cruz"], days=2, travelers=1)
+    deps = make_deps(llm_for(intent, names=("Santa Cruz",)))
+    state = await run_graph(deps, PState(message="2 days in Santa Cruz"))
+    styles = sorted(o.style for o in state["options"])
+    assert styles == ["Best overall", "Budget saver", "Experience-rich"]
+    assert {o.destination for o in state["options"]} == {"Santa Cruz"}
+
+
+async def test_named_destinations_are_compared_not_dropped(make_deps):
+    intent = TripIntent(
+        origin="San Jose, CA", destinations=["Santa Cruz", "Paris"], days=3, max_travel_hours=2
+    )
+    deps = make_deps(llm_for(intent, names=("Santa Cruz", "Paris")))
+    state = await run_graph(deps, PState(message="Santa Cruz or Paris"))
+    assert {o.destination for o in state["options"]} == {"Santa Cruz", "Paris"}
+
+
+async def test_over_budget_triggers_one_rewrite(make_deps):
+    intent = TripIntent(
+        origin="San Jose, CA", days=2, travelers=1, budget_total=300, destinations=["Santa Cruz"]
+    )
+    drafts = iter([make_draft(2, stay_price=900)] + [make_draft(2, stay_price=40, act_cost=0)] * 9)
+    deps = make_deps(llm_for(intent, names=("Santa Cruz",), OptionDraft=lambda u: next(drafts)))
+    state = await run_graph(deps, PState(message="x"))
+    build_calls = [c for c in deps.llm.calls if c[0] == "build_option"]
+    assert len(build_calls) >= 4  # 3 styles + at least one rewrite
+    assert any("limit is" in prompt for _, prompt in build_calls)  # feedback was sent
+    assert any(o.budget.within_budget for o in state["options"])
+
+
+async def test_no_feasible_destination_explains(make_deps, intent_discover):
+    intent_discover.max_travel_hours = 0.5
+    deps = make_deps(llm_for(intent_discover))
+    state = await run_graph(deps, PState(message="x"))
+    assert state["options"] == []
+    assert "couldn't find" in state["assistant_message"].lower()
+
+
+async def test_one_failed_option_does_not_sink_the_rest(make_deps, intent_discover):
+    count = {"n": 0}
+
+    def draft(u):
+        count["n"] += 1
+        if count["n"] == 2:
+            raise RuntimeError("boom")
+        return make_draft(3)
+
+    deps = make_deps(llm_for(intent_discover, OptionDraft=draft))
+    state = await run_graph(deps, PState(message="x"))
+    assert len(state["options"]) == 2
+
+
+async def test_follow_up_refines_without_new_search(make_deps, intent_discover, tmp_path):
+    store = SessionStore(tmp_path / "s.json")
+    cheaper = intent_discover.model_copy(
+        update={"budget_total": 1500, "interests": ["beach", "food"]}
+    )
+    llm = llm_for(
+        intent_discover,
+        RefineDecision=lambda u: RefineDecision(
+            intent=cheaper, instruction="cheaper", target_option_id=None
+        ),
+    )
+    deps = make_deps(llm)
+    first = await handle_turn(deps, store, ChatRequest(message="3 days beach"))
+    proposals_calls = sum(1 for s, _ in llm.calls if s == "propose_candidates")
+    second = await handle_turn(
+        deps, store, ChatRequest(message="make it cheaper", session_id=first.session_id)
+    )
+    assert (
+        sum(1 for s, _ in llm.calls if s == "propose_candidates") == proposals_calls
+    )  # no new search
+    assert second.intent.budget_total == 1500
+    assert sorted(o.destination for o in second.options) == sorted(
+        o.destination for o in first.options
+    )
+    assert any("change request" in p.lower() for s, p in llm.calls if s == "build_option")
+
+
+async def test_follow_up_targets_one_option(make_deps, intent_discover, tmp_path):
+    store = SessionStore(tmp_path / "s.json")
+    llm = llm_for(
+        intent_discover,
+        RefineDecision=lambda u: RefineDecision(
+            intent=intent_discover, instruction="more food", target_option_id="monterey"
+        ),
+    )
+    deps = make_deps(llm)
+    first = await handle_turn(deps, store, ChatRequest(message="x"))
+    builds_before = sum(1 for s, _ in llm.calls if s == "build_option")
+    await handle_turn(
+        deps, store, ChatRequest(message="more food in Monterey", session_id=first.session_id)
+    )
+    assert sum(1 for s, _ in llm.calls if s == "build_option") == builds_before + 1
+
+
+async def test_changing_origin_reruns_search(make_deps, intent_discover, tmp_path):
+    store = SessionStore(tmp_path / "s.json")
+    moved = intent_discover.model_copy(update={"origin": "Monterey"})
+    llm = llm_for(
+        intent_discover,
+        RefineDecision=lambda u: RefineDecision(intent=moved, instruction="start elsewhere"),
+    )
+    deps = make_deps(llm)
+    first = await handle_turn(deps, store, ChatRequest(message="x"))
+    await handle_turn(
+        deps,
+        store,
+        ChatRequest(message="actually I start in Monterey", session_id=first.session_id),
+    )
+    assert sum(1 for s, _ in llm.calls if s == "propose_candidates") == 2
+
+
+async def test_session_persists_and_run_is_logged(make_deps, intent_discover, tmp_path):
+    store = SessionStore(tmp_path / "s.json")
+    deps = make_deps(llm_for(intent_discover))
+    res = await handle_turn(deps, store, ChatRequest(message="3 days beach"))
+    reloaded = SessionStore(tmp_path / "s.json")
+    assert (
+        reloaded.get(res.session_id).options
+        and reloaded.get(res.session_id).title == "3 days beach"
+    )
+    import json
+
+    runs = json.loads((tmp_path / "runs.json").read_text())
+    assert runs[-1]["run_id"] == res.run_id and runs[-1]["status"] == "completed"

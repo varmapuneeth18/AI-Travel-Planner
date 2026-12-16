@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import contextvars
+import time
+from dataclasses import dataclass, field
+from typing import Any, Protocol, TypeVar
+
+from pydantic import BaseModel, ValidationError
+
+from app.core.config import get_settings
+
+T = TypeVar("T", bound=BaseModel)
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+@dataclass
+class CallRecord:
+    stage: str
+    latency_ms: float
+    input_tokens: int
+    output_tokens: int
+    ok: bool = True
+
+
+@dataclass
+class RunTrace:
+    """Collects per-call metrics for one request; read by observability."""
+
+    calls: list[CallRecord] = field(default_factory=list)
+
+
+_trace: contextvars.ContextVar[RunTrace | None] = contextvars.ContextVar("trace", default=None)
+
+
+def start_trace() -> RunTrace:
+    trace = RunTrace()
+    _trace.set(trace)
+    return trace
+
+
+def current_trace() -> RunTrace | None:
+    return _trace.get()
+
+
+class LLM(Protocol):
+    async def structured(
+        self, *, stage: str, system: str, user: str, schema: type[T], max_tokens: int | None = None
+    ) -> T: ...
+
+
+class AnthropicLLM:
+    """Claude via forced tool use, so every answer is validated against a pydantic schema."""
+
+    def __init__(self, api_key: str | None = None, model: str | None = None) -> None:
+        import anthropic
+
+        settings = get_settings()
+        key = api_key or settings.anthropic_api_key
+        if not key:
+            raise LLMError("ANTHROPIC_API_KEY is not set. Add it to backend/.env.")
+        self.model = model or settings.model
+        self.client = anthropic.AsyncAnthropic(api_key=key, max_retries=3, timeout=120)
+
+    async def structured(
+        self, *, stage: str, system: str, user: str, schema: type[T], max_tokens: int | None = None
+    ) -> T:
+        settings = get_settings()
+        tool: dict[str, Any] = {
+            "name": "respond",
+            "description": f"Return the {schema.__name__} result.",
+            "input_schema": schema.model_json_schema(),
+        }
+        messages: list[Any] = [{"role": "user", "content": user}]
+        last_error = ""
+        for _ in range(2):
+            started = time.perf_counter()
+            resp = await self.client.messages.create(  # type: ignore[call-overload]
+                model=self.model,
+                max_tokens=max_tokens or settings.max_output_tokens,
+                system=system,
+                messages=messages,
+                tools=[tool],  # type: ignore[list-item]
+                tool_choice={"type": "tool", "name": "respond"},
+            )
+            latency = (time.perf_counter() - started) * 1000
+            trace = current_trace()
+            block = next((b for b in resp.content if b.type == "tool_use"), None)
+            try:
+                if block is None:
+                    raise LLMError("model returned no tool call")
+                result = schema.model_validate(block.input)
+            except (ValidationError, LLMError) as exc:
+                last_error = str(exc)[:600]
+                if trace:
+                    trace.calls.append(
+                        CallRecord(
+                            stage, latency, resp.usage.input_tokens, resp.usage.output_tokens, False
+                        )
+                    )
+                messages = [
+                    {"role": "user", "content": user},
+                    {
+                        "role": "user",
+                        "content": f"Your previous answer was invalid: {last_error}\n"
+                        "Return a corrected, complete answer.",
+                    },
+                ]
+                continue
+            if trace:
+                trace.calls.append(
+                    CallRecord(stage, latency, resp.usage.input_tokens, resp.usage.output_tokens)
+                )
+            return result
+        raise LLMError(f"{stage}: model output failed validation twice: {last_error}")
