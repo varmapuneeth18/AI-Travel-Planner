@@ -196,10 +196,12 @@ async def build_option(
             best = (draft, budget)
         if budget.within_budget is not False:
             break
+        assert budget.budget_limit is not None and budget.over_by is not None
         lines = "; ".join(f"{line.label} {line.amount:.0f}" for line in budget.lines)
         feedback = (
             f"Your last draft cost {budget.total:.0f} {budget.currency} ({lines}) but the limit is "
-            f"{budget.budget_limit:.0f}: cut at least {budget.over_by:.0f}. Rewrite with a cheaper "
+            f"{budget.budget_limit:.0f}: cut at least {budget.over_by + 0.1 * budget.budget_limit:.0f} "
+            f"(aim for about {0.9 * budget.budget_limit:.0f} total). Rewrite with a cheaper "
             "stay, simpler meals and more free activities, keeping the same destination."
         )
     assert best is not None

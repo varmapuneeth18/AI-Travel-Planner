@@ -13,10 +13,18 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     model: str = "claude-sonnet-5-5"
     max_output_tokens: int = 6000
+    # Light extraction stages run on a cheaper model; scouting and plan writing stay on `model`.
+    fast_model: str = "claude-haiku-5-5"
+    fast_stages: str = "parse_intent,refine_decide"
     # Used only for the cost estimate shown in monitoring; set to your model's pricing.
     # Defaults match claude-sonnet-5-5 ($2 / $10 per million tokens); Haiku 5.5 is 0.10 / 0.50.
     price_input_per_mtok: float = 2.0
     price_output_per_mtok: float = 10.0
+    # $/MTok (input, output) for models we know; anything else falls back to the two above.
+    known_prices: dict[str, tuple[float, float]] = {
+        "claude-sonnet-5-5": (2.0, 10.0),
+        "claude-haiku-5-5": (0.10, 0.50),
+    }
     # Cost guards
     max_destinations: int = 6  # named places compared in one request
     max_llm_calls_per_request: int = 40

@@ -51,6 +51,8 @@ def check(case: dict, state: dict) -> list[str]:
 async def main() -> int:
     deps = Deps(llm=AnthropicLLM())
     cases = json.loads((Path(__file__).parent / "dataset.json").read_text())
+    if len(sys.argv) > 1:  # e.g. `run_eval.py 0 2` runs only cases 0 and 2
+        cases = [cases[int(i)] for i in sys.argv[1:]]
     failures = 0
     for case in cases:
         state = await run_graph(deps, PState(message=case["prompt"]))

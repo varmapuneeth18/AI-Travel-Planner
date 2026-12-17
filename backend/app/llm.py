@@ -24,6 +24,7 @@ class CallRecord:
     input_tokens: int
     output_tokens: int
     ok: bool = True
+    model: str = ""
 
 
 @dataclass
@@ -91,7 +92,16 @@ class AnthropicLLM:
         if not key:
             raise LLMError("ANTHROPIC_API_KEY is not set. Add it to backend/.env.")
         self.model = model or settings.model
+        self.pinned = model is not None  # an explicit model (e.g. an eval) is used for every stage
         self.client = anthropic.AsyncAnthropic(api_key=key, max_retries=3, timeout=120)
+
+    def model_for(self, stage: str) -> str:
+        """Cheap model for light extraction stages, unless a model was pinned explicitly."""
+        settings = get_settings()
+        fast = {x.strip() for x in settings.fast_stages.split(",") if x.strip()}
+        if self.pinned or stage not in fast or not settings.fast_model:
+            return self.model
+        return settings.fast_model
 
     async def structured(
         self, *, stage: str, system: str, user: str, schema: type[T], max_tokens: int | None = None
@@ -108,9 +118,10 @@ class AnthropicLLM:
             trace = current_trace()
             if trace and len(trace.calls) >= settings.max_llm_calls_per_request:
                 raise LLMError("per-request model call limit reached")
+            model = self.model_for(stage)
             started = time.perf_counter()
             resp = await self.client.messages.create(  # type: ignore[call-overload]
-                model=self.model,
+                model=model,
                 max_tokens=max_tokens or settings.max_output_tokens,
                 # This model rejects forced tool_choice, so use auto and instruct it instead.
                 system=f"{system}\n\nAnswer ONLY by calling the `respond` tool exactly once.",
@@ -130,7 +141,12 @@ class AnthropicLLM:
                 if trace:
                     trace.calls.append(
                         CallRecord(
-                            stage, latency, resp.usage.input_tokens, resp.usage.output_tokens, False
+                            stage,
+                            latency,
+                            resp.usage.input_tokens,
+                            resp.usage.output_tokens,
+                            False,
+                            model,
                         )
                     )
                 messages = [
@@ -144,7 +160,14 @@ class AnthropicLLM:
                 continue
             if trace:
                 trace.calls.append(
-                    CallRecord(stage, latency, resp.usage.input_tokens, resp.usage.output_tokens)
+                    CallRecord(
+                        stage,
+                        latency,
+                        resp.usage.input_tokens,
+                        resp.usage.output_tokens,
+                        True,
+                        model,
+                    )
                 )
             return result
         raise LLMError(f"{stage}: model output failed validation twice: {last_error}")

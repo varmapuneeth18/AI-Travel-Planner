@@ -28,8 +28,12 @@ deep on one place you name), and returns several options you can compare, then r
   last year ("typical" climate).
 - **Places** — web search snippets (DuckDuckGo) are given to the model as context; source links
   are shown.
+- **Models** — scouting and plan writing use `MODEL` (Sonnet 5.5); the light extraction stages
+  (`FAST_STAGES`: reading your request and your follow-ups) use `FAST_MODEL` (Haiku 5.5). Haiku
+  was tried for plan writing and produced malformed or over-budget plans too often.
+  `known_prices` in `core/config.py` drives the per-model cost estimate.
 - **Money** — the model proposes per-item prices; **the totals are summed by code, not by the
-  model**. If a plan is over budget it is rewritten once with the overage as feedback; if it
+  model**. If a plan is over budget it is rewritten up to 3 times with the overage as feedback; if it
   still doesn't fit, it's shown with an explicit "over budget by X" warning.
 - **Prices are estimates** and labelled that way. Live flight/hotel pricing (e.g. Amadeus) is the
   planned next step; the budget code already isolates those line items.

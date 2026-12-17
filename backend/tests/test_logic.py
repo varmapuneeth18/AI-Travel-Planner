@@ -188,6 +188,7 @@ def test_llm_call_budget_is_enforced():
 
     llm = AnthropicLLM.__new__(AnthropicLLM)
     llm.model = "m"
+    llm.pinned = False
     llm.client = SimpleNamespace(messages=SimpleNamespace(create=create))
     from app.core.config import get_settings
 
@@ -219,3 +220,26 @@ def test_coercion_wraps_a_lone_string_in_a_list():
 
     out = coerce_tool_input(OptionDraft, {"tips": "Book early", "title": "x"})
     assert out["tips"] == ["Book early"] and out["title"] == "x"
+
+
+def test_light_stages_use_the_fast_model_and_cost_is_per_model():
+    from app.core.config import get_settings
+    from app.llm import AnthropicLLM, CallRecord, RunTrace
+    from app.observability import record_run
+
+    st = get_settings()
+    llm = AnthropicLLM.__new__(AnthropicLLM)
+    llm.model, llm.pinned = "claude-sonnet-5-5", False
+    assert llm.model_for("parse_intent") == st.fast_model
+    assert llm.model_for("build_option") == "claude-sonnet-5-5"
+    assert llm.model_for("propose_candidates") == "claude-sonnet-5-5"
+    llm.pinned = True
+    assert llm.model_for("parse_intent") == "claude-sonnet-5-5"
+
+    trace = RunTrace(
+        calls=[
+            CallRecord("parse_intent", 1, 1_000_000, 0, True, "claude-haiku-5-5"),
+            CallRecord("build_option", 1, 1_000_000, 1_000_000, True, "claude-sonnet-5-5"),
+        ]
+    )
+    assert record_run("r", "completed", trace, 1.0, "x")["estimated_cost_usd"] == 12.1

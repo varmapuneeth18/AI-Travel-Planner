@@ -34,7 +34,10 @@ def record_run(run_id: str, status: str, trace: RunTrace, total_ms: float, reque
         st["failures"] += 0 if c.ok else 1
     in_tok = sum(c.input_tokens for c in trace.calls)
     out_tok = sum(c.output_tokens for c in trace.calls)
-    cost = in_tok / 1e6 * s.price_input_per_mtok + out_tok / 1e6 * s.price_output_per_mtok
+    cost = 0.0
+    for c in trace.calls:
+        p_in, p_out = s.known_prices.get(c.model, (s.price_input_per_mtok, s.price_output_per_mtok))
+        cost += c.input_tokens / 1e6 * p_in + c.output_tokens / 1e6 * p_out
     entry = {
         "run_id": run_id,
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
