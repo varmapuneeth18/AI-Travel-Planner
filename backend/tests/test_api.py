@@ -22,7 +22,8 @@ def client(toolbox, tmp_path):
     )
     app.state.deps = Deps(llm=llm, tools=toolbox)
     app.state.store = SessionStore(tmp_path / "sessions.json")
-    yield TestClient(app)
+    app.state.hits.clear()
+    yield TestClient(app, headers={"X-Client-Id": "client-aaaa-1111"})
     app.state.deps = None
 
 
@@ -66,5 +67,55 @@ def test_missing_api_key_returns_503(monkeypatch):
     monkeypatch.chdir("/tmp")  # avoid picking up a real backend/.env
     get_settings.cache_clear()
     app.state.deps = None
-    c = TestClient(app)
+    c = TestClient(app, headers={"X-Client-Id": "client-aaaa-1111"})
     assert c.post("/api/chat", json={"message": "hi"}).status_code == 503
+
+
+def test_sessions_are_private_to_their_client(client):
+    sid = client.post("/api/chat", json={"message": "2 days near San Jose"}).json()["session_id"]
+    other = {"X-Client-Id": "client-bbbb-2222"}
+    assert client.get("/api/sessions", headers=other).json() == []
+    assert client.get(f"/api/sessions/{sid}", headers=other).status_code == 404
+    assert client.delete(f"/api/sessions/{sid}", headers=other).status_code == 404
+    assert (
+        client.post(
+            "/api/chat", json={"message": "x", "session_id": sid}, headers=other
+        ).status_code
+        == 404
+    )
+    assert "owner" not in client.get(f"/api/sessions/{sid}").json()
+
+
+def test_missing_client_id_rejected(client):
+    r = client.post("/api/chat", json={"message": "hi"}, headers={"X-Client-Id": ""})
+    assert r.status_code == 400
+
+
+def test_stream_unknown_session_is_404(client):
+    r = client.post("/api/chat/stream", json={"message": "hi", "session_id": "nope"})
+    assert r.status_code == 404
+
+
+def test_rate_limit(client, monkeypatch):
+    from app.api.main import settings
+
+    monkeypatch.setattr(settings, "rate_limit_per_minute", 2)
+    codes = [
+        client.post("/api/chat", json={"message": "hi", "session_id": "x"}).status_code
+        for _ in range(3)
+    ]
+    assert codes == [404, 404, 429]
+
+
+def test_errors_do_not_leak_details(client):
+    client.app.state.deps = Deps(
+        llm=FakeLLM(), tools=client.app.state.deps.tools
+    )  # no script -> KeyError
+    with client.stream("POST", "/api/chat/stream", json={"message": "x"}) as r:
+        events = [json.loads(line[6:]) for line in r.iter_lines() if line.startswith("data: ")]
+    err = events[-1]
+    assert (
+        err["type"] == "error"
+        and "KeyError" not in err["message"]
+        and "Intent" not in err["message"]
+    )

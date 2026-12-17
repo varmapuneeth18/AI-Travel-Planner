@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 Transport = Literal["car", "train", "bus", "flight"]
 
@@ -15,16 +15,18 @@ class TripIntent(BaseModel):
         default_factory=list,
         description="Specific places the user named. Empty if they want suggestions.",
     )
-    days: int | None = Field(None, description="Trip length in days; null if not stated")
+    days: int | None = Field(
+        None, ge=1, le=30, description="Trip length in days; null if not stated"
+    )
     start_date: str | None = Field(None, description="ISO date YYYY-MM-DD if stated")
     travel_month: str | None = Field(None, description="Month name if only a month is known")
-    travelers: int = Field(1, description="Number of people travelling")
+    travelers: int = Field(1, ge=1, le=20, description="Number of people travelling")
     budget_total: float | None = Field(
-        None, description="TOTAL budget for the whole group (convert per-person budgets)"
+        None, gt=0, description="TOTAL budget for the whole group (convert per-person budgets)"
     )
     budget_currency: str = "USD"
-    max_distance_km: float | None = Field(None, description="Farthest the user will travel")
-    max_travel_hours: float | None = Field(None, description="Longest one-way trip in hours")
+    max_distance_km: float | None = Field(None, gt=0, description="Farthest the user will travel")
+    max_travel_hours: float | None = Field(None, gt=0, description="Longest one-way trip in hours")
     transport_modes: list[Transport] = Field(
         default_factory=list, description="Allowed modes; empty means any"
     )
@@ -36,6 +38,16 @@ class TripIntent(BaseModel):
     clarifying_question: str | None = Field(
         None, description="One short question if something essential is missing"
     )
+
+    @field_validator("destinations")
+    @classmethod
+    def _cap_destinations(cls, v: list[str]) -> list[str]:
+        """Dedupe and cap so one message can't fan out into many paid LLM calls."""
+        seen: dict[str, str] = {}
+        for name in v:
+            if name.strip():
+                seen.setdefault(name.strip().lower(), name.strip())
+        return list(seen.values())[:6]
 
     @property
     def mode(self) -> Literal["discover", "compare", "single_place"]:
@@ -60,10 +72,10 @@ class CandidateProposal(BaseModel):
     why: str = Field(description="One sentence on why it fits this traveler")
     best_transport: Transport
     transport_round_trip_per_person: float = Field(
-        description="Estimated round-trip transport cost per person in the budget currency"
+        ge=0, description="Estimated round-trip transport cost per person in the budget currency"
     )
     daily_cost_per_person: float = Field(
-        description="Estimated lodging+food+local transport+activities per person per day"
+        ge=0, description="Estimated lodging+food+local transport+activities per person per day"
     )
     interest_match: int = Field(ge=0, le=10)
 
@@ -101,7 +113,7 @@ class Activity(BaseModel):
     name: str
     description: str
     area: str = ""
-    est_cost_per_person: float = Field(0, description="0 if free")
+    est_cost_per_person: float = Field(0, ge=0, description="0 if free")
     kind: str = Field("sight", description="sight, food, outdoor, culture, nightlife, relax, ...")
 
 
@@ -118,7 +130,9 @@ class DayPlan(BaseModel):
 class Stay(BaseModel):
     name: str
     area: str
-    price_per_night: float = Field(description="Per room per night, budget currency (estimate)")
+    price_per_night: float = Field(
+        ge=0, description="Per room per night, budget currency (estimate)"
+    )
     why: str = ""
 
 
@@ -131,11 +145,8 @@ class OptionDraft(BaseModel):
     interest_match: int = Field(ge=0, le=10)
     days: list[DayPlan]
     stays: list[Stay] = Field(min_length=1)
-    food_per_person_per_day: float
-    local_transport_per_person_per_day: float
-    round_trip_transport_per_person: float | None = Field(
-        None, description="Only needed when no transport estimate was supplied"
-    )
+    food_per_person_per_day: float = Field(ge=0)
+    local_transport_per_person_per_day: float = Field(ge=0)
     getting_there: str = ""
     tips: list[str] = Field(default_factory=list)
     packing: list[str] = Field(default_factory=list)

@@ -142,3 +142,80 @@ def test_country_aliases_and_nearest_tiebreak():
     # no usable hint: nearest to the origin wins over population
     assert pick_best_place(santa_cruz, [""], near=(37.34, -121.89))["country"] == "United States"
     assert pick_best_place(santa_cruz, [""])["country"] == "Bolivia"
+
+
+def test_budget_picks_stay_by_style():
+    from app.schemas.trip import Stay
+
+    intent = TripIntent(origin="x", days=3, travelers=2, budget_total=5000)
+    draft = make_draft(3)
+    draft.stays = [
+        Stay(name="Mid", area="a", price_per_night=150),
+        Stay(name="Cheap", area="a", price_per_night=60),
+        Stay(name="Posh", area="a", price_per_night=400),
+    ]
+    stay_line = lambda style: compute_budget(intent, draft, 0, style).lines[1].note  # noqa: E731
+    assert "Cheap" in stay_line("Budget saver")
+    assert "Posh" in stay_line("Experience-rich")
+    assert "Mid" in stay_line("Best overall")
+
+
+def test_intent_bounds_and_destination_cap():
+    import pytest
+    from pydantic import ValidationError
+
+    for bad in ({"travelers": 0}, {"days": 0}, {"days": 365}, {"budget_total": 0}):
+        with pytest.raises(ValidationError):
+            TripIntent(**bad)
+    many = TripIntent(destinations=[f"Town {i}" for i in range(40)])
+    assert len(many.destinations) == 6
+
+
+def test_llm_call_budget_is_enforced():
+    import asyncio
+    from types import SimpleNamespace
+
+    import pytest
+    from app.llm import AnthropicLLM, LLMError, start_trace
+    from app.schemas.trip import CandidateList
+
+    usage = SimpleNamespace(input_tokens=1, output_tokens=1)
+    block = SimpleNamespace(type="tool_use", input={"candidates": []})
+    resp = SimpleNamespace(content=[block], usage=usage, stop_reason="tool_use")
+
+    async def create(**kw):
+        return resp
+
+    llm = AnthropicLLM.__new__(AnthropicLLM)
+    llm.model = "m"
+    llm.client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    from app.core.config import get_settings
+
+    limit = get_settings().max_llm_calls_per_request
+    start_trace()
+
+    async def go():
+        for _ in range(limit):
+            await llm.structured(stage="s", system="", user="u", schema=CandidateList)
+        with pytest.raises(LLMError):
+            await llm.structured(stage="s", system="", user="u", schema=CandidateList)
+
+    asyncio.run(go())
+
+
+def test_tool_input_coercion_repairs_wrapper_and_stringified_lists():
+    from app.llm import coerce_tool_input
+    from app.schemas.trip import CandidateList
+
+    inner = {"candidates": []}
+    assert coerce_tool_input(CandidateList, {"result": inner}) == inner
+    assert coerce_tool_input(CandidateList, {"candidates": "[]"}) == inner
+    assert coerce_tool_input(CandidateList, inner) == inner  # untouched when already right
+
+
+def test_coercion_wraps_a_lone_string_in_a_list():
+    from app.llm import coerce_tool_input
+    from app.schemas.trip import OptionDraft
+
+    out = coerce_tool_input(OptionDraft, {"tips": "Book early", "title": "x"})
+    assert out["tips"] == ["Book early"] and out["title"] == "x"

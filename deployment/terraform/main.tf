@@ -34,14 +34,26 @@ resource "google_secret_manager_secret" "anthropic" {
   }
 }
 
+resource "google_service_account" "api" {
+  account_id   = "travel-planner-api"
+  display_name = "AI Travel Planner API"
+}
+
+resource "google_secret_manager_secret_iam_member" "api_reads_key" {
+  secret_id = google_secret_manager_secret.anthropic.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.api.email}"
+}
+
 resource "google_cloud_run_v2_service" "api" {
   name     = "travel-planner-api"
   location = var.region
 
   template {
+    service_account = google_service_account.api.email
     scaling {
       min_instance_count = 0
-      max_instance_count = 5
+      max_instance_count = 1 # sessions are a local file: one instance only
     }
 
     containers {

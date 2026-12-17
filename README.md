@@ -84,6 +84,9 @@ pip install -r dashboard/requirements.txt && streamlit run dashboard/app.py
 | `GET /api/sessions`, `GET/DELETE /api/sessions/{id}` | Saved trips |
 | `GET /health` | Liveness + whether an API key is configured |
 
+Chat and session endpoints require an `X-Client-Id` header (any 8–64 char `[A-Za-z0-9-]` id; the
+web app generates one per browser). Sessions are visible only to the client id that created them.
+
 Interactive docs at `http://localhost:8000/docs`.
 
 ## Development

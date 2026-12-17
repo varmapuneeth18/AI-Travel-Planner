@@ -108,10 +108,13 @@ async def test_follow_up_refines_without_new_search(make_deps, intent_discover, 
         ),
     )
     deps = make_deps(llm)
-    first = await handle_turn(deps, store, ChatRequest(message="3 days beach"))
+    first = await handle_turn(deps, store, ChatRequest(message="3 days beach"), "tester-client")
     proposals_calls = sum(1 for s, _ in llm.calls if s == "propose_candidates")
     second = await handle_turn(
-        deps, store, ChatRequest(message="make it cheaper", session_id=first.session_id)
+        deps,
+        store,
+        ChatRequest(message="make it cheaper", session_id=first.session_id),
+        "tester-client",
     )
     assert (
         sum(1 for s, _ in llm.calls if s == "propose_candidates") == proposals_calls
@@ -132,10 +135,13 @@ async def test_follow_up_targets_one_option(make_deps, intent_discover, tmp_path
         ),
     )
     deps = make_deps(llm)
-    first = await handle_turn(deps, store, ChatRequest(message="x"))
+    first = await handle_turn(deps, store, ChatRequest(message="x"), "tester-client")
     builds_before = sum(1 for s, _ in llm.calls if s == "build_option")
     await handle_turn(
-        deps, store, ChatRequest(message="more food in Monterey", session_id=first.session_id)
+        deps,
+        store,
+        ChatRequest(message="more food in Monterey", session_id=first.session_id),
+        "tester-client",
     )
     assert sum(1 for s, _ in llm.calls if s == "build_option") == builds_before + 1
 
@@ -148,11 +154,12 @@ async def test_changing_origin_reruns_search(make_deps, intent_discover, tmp_pat
         RefineDecision=lambda u: RefineDecision(intent=moved, instruction="start elsewhere"),
     )
     deps = make_deps(llm)
-    first = await handle_turn(deps, store, ChatRequest(message="x"))
+    first = await handle_turn(deps, store, ChatRequest(message="x"), "tester-client")
     await handle_turn(
         deps,
         store,
         ChatRequest(message="actually I start in Monterey", session_id=first.session_id),
+        "tester-client",
     )
     assert sum(1 for s, _ in llm.calls if s == "propose_candidates") == 2
 
@@ -160,11 +167,11 @@ async def test_changing_origin_reruns_search(make_deps, intent_discover, tmp_pat
 async def test_session_persists_and_run_is_logged(make_deps, intent_discover, tmp_path):
     store = SessionStore(tmp_path / "s.json")
     deps = make_deps(llm_for(intent_discover))
-    res = await handle_turn(deps, store, ChatRequest(message="3 days beach"))
+    res = await handle_turn(deps, store, ChatRequest(message="3 days beach"), "tester-client")
     reloaded = SessionStore(tmp_path / "s.json")
     assert (
-        reloaded.get(res.session_id).options
-        and reloaded.get(res.session_id).title == "3 days beach"
+        reloaded.get(res.session_id, "tester-client").options
+        and reloaded.get(res.session_id, "tester-client").title == "3 days beach"
     )
     import json
 
@@ -188,3 +195,111 @@ async def test_keeps_cheapest_attempt_when_none_fit(make_deps):
     # three attempts per option; each option keeps the 500/night draft, not the last (700)
     assert all(o.draft.stays[0].price_per_night == 500 for o in state["options"])
     assert all("over your budget" in " ".join(o.warnings) for o in state["options"])
+
+
+async def test_start_over_clears_old_trip_before_a_clarifying_question(
+    make_deps, intent_discover, tmp_path
+):
+    store = SessionStore(tmp_path / "s.json")
+    fresh = TripIntent(clarifying_question="How many days?")  # days missing -> asks
+    calls = iter([intent_discover, fresh])
+    llm = llm_for(
+        intent_discover,
+        TripIntent=lambda u: next(calls),
+        RefineDecision=lambda u: RefineDecision(
+            intent=intent_discover, instruction="new", start_over=True
+        ),
+    )
+    deps = make_deps(llm)
+    first = await handle_turn(deps, store, ChatRequest(message="x"), "c1")
+    second = await handle_turn(
+        deps, store, ChatRequest(message="a trip to Paris", session_id=first.session_id), "c1"
+    )
+    assert second.needs_clarification
+    saved = store.get(first.session_id, "c1")
+    assert saved.intent is None and saved.options == []
+
+
+async def test_research_flag_searches_again_even_if_fields_match(
+    make_deps, intent_discover, tmp_path
+):
+    store = SessionStore(tmp_path / "s.json")
+    llm = llm_for(
+        intent_discover,
+        RefineDecision=lambda u: RefineDecision(
+            intent=intent_discover, instruction="somewhere warmer", research=True
+        ),
+    )
+    deps = make_deps(llm)
+    first = await handle_turn(deps, store, ChatRequest(message="x"), "c1")
+    await handle_turn(
+        deps, store, ChatRequest(message="somewhere warmer", session_id=first.session_id), "c1"
+    )
+    assert sum(1 for s, _ in llm.calls if s == "propose_candidates") == 2
+
+
+async def test_failed_turn_leaves_no_phantom_session(make_deps, intent_discover, tmp_path):
+    store = SessionStore(tmp_path / "s.json")
+
+    def boom(u):
+        raise RuntimeError("model down")
+
+    deps = make_deps(llm_for(intent_discover, TripIntent=boom))
+    with pytest.raises(RuntimeError):
+        await handle_turn(deps, store, ChatRequest(message="x"), "c1")
+    assert store.list("c1") == []
+
+
+async def test_all_builds_failing_raises_instead_of_empty_result(make_deps, intent_discover):
+    from app.llm import LLMError
+
+    def boom(u):
+        raise LLMError("bad output")
+
+    deps = make_deps(llm_for(intent_discover, OptionDraft=boom))
+    with pytest.raises(LLMError):
+        await run_graph(deps, PState(message="x"))
+
+
+async def test_unrelated_targets_are_ignored_and_untouched_options_get_fresh_budgets(
+    make_deps, intent_discover, tmp_path
+):
+    from app.pipeline.refine import resolve_target
+
+    store = SessionStore(tmp_path / "s.json")
+    cheaper = intent_discover.model_copy(update={"budget_total": 120})
+    llm = llm_for(
+        intent_discover,
+        RefineDecision=lambda u: RefineDecision(
+            intent=cheaper, instruction="cheaper", target_option_id="monterey"
+        ),
+    )
+    deps = make_deps(llm)
+    first = await handle_turn(deps, store, ChatRequest(message="x"), "c1")
+    second = await handle_turn(
+        deps, store, ChatRequest(message="cheaper Monterey", session_id=first.session_id), "c1"
+    )
+    # the option that was NOT rebuilt still reports the new limit
+    others = [o for o in second.options if o.id != "monterey"]
+    assert others and all(o.budget.budget_limit == 120 for o in others)
+    assert resolve_target(second.options, "nonexistent") is None
+    assert resolve_target(second.options, "Monterey") == "monterey"
+
+
+async def test_duplicate_destination_slugs_get_unique_ids(make_deps):
+    intent = TripIntent(origin="San Jose, CA", days=2, travelers=1, destinations=["Paris", "Paris"])
+    from app.pipeline.builder import _unique_ids
+
+    assert _unique_ids(["paris", "paris", ""]) == ["paris", "paris-2", "option"]
+    # dedupe at the schema level too
+    assert intent.destinations == ["Paris"]
+
+
+async def test_wrong_day_count_is_retried(make_deps):
+    intent = TripIntent(origin="San Jose, CA", days=2, travelers=1, destinations=["Santa Cruz"])
+    counts = iter([4, 2, 2, 2, 2, 2])
+    deps = make_deps(
+        llm_for(intent, names=("Santa Cruz",), OptionDraft=lambda u: make_draft(next(counts)))
+    )
+    state = await run_graph(deps, PState(message="x"))
+    assert state["options"] and all(len(o.draft.days) == 2 for o in state["options"])

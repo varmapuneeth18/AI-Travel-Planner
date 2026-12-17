@@ -12,7 +12,11 @@ steps:
       - --image=${_IMAGE}
       - --region=${_REGION}
       - --platform=managed
-      - --allow-unauthenticated
+      # Private by default. Making the API public is a deliberate step: see docs/deployment.md.
+      - --no-allow-unauthenticated
+      # Sessions live in a local file, so exactly one instance must serve every request.
+      - --max-instances=1
+      - --concurrency=10
       - --set-secrets=ANTHROPIC_API_KEY=anthropic-api-key:latest
       - --set-env-vars=CORS_ORIGINS=${_FRONTEND_ORIGIN}
 substitutions:

@@ -144,7 +144,7 @@ export default function OptionDetail({ option }: { option: TripOption }) {
         <footer className="mt-5 text-xs text-gray-400">
           Sources:{' '}
           {option.sources.map((s, i) => (
-            <a key={i} href={s} target="_blank" rel="noreferrer" className="underline mr-2">
+            <a key={i} href={s} target="_blank" rel="noopener noreferrer nofollow" className="underline mr-2">
               {hostOf(s)}
             </a>
           ))}

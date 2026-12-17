@@ -39,7 +39,7 @@ def record_run(run_id: str, status: str, trace: RunTrace, total_ms: float, reque
         "run_id": run_id,
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
         "status": status,
-        "request": request[:300],
+        "request": request[:80],
         "total_latency_ms": round(total_ms, 1),
         "input_tokens": in_tok,
         "output_tokens": out_tok,
@@ -48,7 +48,10 @@ def record_run(run_id: str, status: str, trace: RunTrace, total_ms: float, reque
     }
     path = Path(s.logs_dir) / "runs.json"
     with _lock:
-        runs = json.loads(path.read_text("utf-8")) if path.exists() else []
+        try:
+            runs = json.loads(path.read_text("utf-8")) if path.exists() else []
+        except ValueError:
+            runs = []
         runs.append(entry)
         path.write_text(json.dumps(runs[-1000:], indent=1), encoding="utf-8")
     return entry

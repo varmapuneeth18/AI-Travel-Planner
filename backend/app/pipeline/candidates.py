@@ -126,9 +126,8 @@ def feasible(deps: Deps, intent: TripIntent, cand: Candidate) -> tuple[bool, str
             f"{cand.travel_hours:.1f} h exceeds your {intent.max_travel_hours:.1f} h limit",
         )
     if intent.budget_total and intent.days:
-        floor = (
-            p.transport_round_trip_per_person + p.daily_cost_per_person * intent.days
-        ) * intent.travelers
+        transport = p.transport_round_trip_per_person if intent.origin else 0
+        floor = (transport + p.daily_cost_per_person * intent.days) * intent.travelers
         if floor > intent.budget_total * 1.25:
             return False, "estimated cost is well above your budget"
     return True, ""
@@ -143,7 +142,7 @@ def preselect(
             ok, why = feasible(deps, intent, c)
             if not ok:
                 notes.append(f"{c.proposal.name}: {why} (kept because you asked for it).")
-        return cands, notes
+        return cands[: deps.settings.max_destinations], notes
     kept = []
     for c in cands:
         ok, why = feasible(deps, intent, c)

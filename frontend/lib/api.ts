@@ -2,6 +2,25 @@ import type { ChatResponse, SessionDetail, SessionSummary } from './types';
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
 
+/** Anonymous per-browser id: the API only shows a client its own saved trips. */
+function clientId(): string {
+  const key = 'travel-planner-client-id';
+  try {
+    let id = localStorage.getItem(key);
+    if (!id) {
+      id = crypto.randomUUID();
+      localStorage.setItem(key, id);
+    }
+    return id;
+  } catch {
+    return 'anonymous-session-client';
+  }
+}
+
+function headers(extra: Record<string, string> = {}): Record<string, string> {
+  return { 'X-Client-Id': clientId(), ...extra };
+}
+
 /** Send a message and stream progress updates; resolves with the final response. */
 export async function sendMessage(
   message: string,
@@ -10,7 +29,7 @@ export async function sendMessage(
 ): Promise<ChatResponse> {
   const res = await fetch(`${API_BASE}/api/chat/stream`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: headers({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ message, session_id: sessionId }),
   });
   if (!res.ok || !res.body) {
@@ -40,16 +59,20 @@ export async function sendMessage(
 }
 
 export async function listSessions(): Promise<SessionSummary[]> {
-  const res = await fetch(`${API_BASE}/api/sessions`);
+  const res = await fetch(`${API_BASE}/api/sessions`, { headers: headers() });
   return res.ok ? res.json() : [];
 }
 
 export async function getSession(id: string): Promise<SessionDetail> {
-  const res = await fetch(`${API_BASE}/api/sessions/${id}`);
+  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(id)}`, { headers: headers() });
   if (!res.ok) throw new Error('Session not found');
   return res.json();
 }
 
 export async function deleteSession(id: string): Promise<void> {
-  await fetch(`${API_BASE}/api/sessions/${id}`, { method: 'DELETE' });
+  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: headers(),
+  });
+  if (!res.ok && res.status !== 404) throw new Error('Could not delete that trip.');
 }

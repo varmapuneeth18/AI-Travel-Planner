@@ -28,6 +28,15 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * r * math.asin(math.sqrt(a))
 
 
+_MAX_CACHE = 2000
+
+
+def _remember(key: tuple, value: object) -> None:
+    if len(_cache) >= _MAX_CACHE:
+        _cache.pop(next(iter(_cache)))  # evict the oldest entry
+    _cache[key] = (time.time(), value)
+
+
 def _cached(key: tuple):
     hit = _cache.get(key)
     if hit and time.time() - hit[0] < _TTL:
@@ -100,7 +109,7 @@ async def geocode(
         if best
         else None
     )
-    _cache[key] = (time.time(), place)
+    _remember(key, place)
     return place
 
 
@@ -121,7 +130,7 @@ async def driving_route(
     except (httpx.HTTPError, KeyError, IndexError, ValueError):
         return None
     out = (route["distance"] / 1000, route["duration"] / 3600)
-    _cache[key] = (time.time(), out)
+    _remember(key, out)
     return out
 
 

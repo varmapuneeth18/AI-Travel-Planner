@@ -14,8 +14,14 @@ class Settings(BaseSettings):
     model: str = "claude-sonnet-5-5"
     max_output_tokens: int = 6000
     # Used only for the cost estimate shown in monitoring; set to your model's pricing.
-    price_input_per_mtok: float = 3.0
-    price_output_per_mtok: float = 15.0
+    # Defaults match claude-sonnet-5-5 ($2 / $10 per million tokens); Haiku 5.5 is 0.10 / 0.50.
+    price_input_per_mtok: float = 2.0
+    price_output_per_mtok: float = 10.0
+    # Cost guards
+    max_destinations: int = 6  # named places compared in one request
+    max_llm_calls_per_request: int = 40
+    max_concurrent_turns: int = 3
+    rate_limit_per_minute: int = 8  # chat requests per client IP; 0 disables
     logs_dir: str = str(ROOT_DIR / "logs")
     max_options: int = 4
     candidate_pool: int = 8

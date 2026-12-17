@@ -29,6 +29,8 @@ export default function Chat() {
   const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  // Bumped whenever the user switches trip, so a slow answer can't overwrite the one now open.
+  const epoch = useRef(0);
   const busy = progress !== null;
 
   const refreshSessions = useCallback(() => {
@@ -50,8 +52,15 @@ export default function Chat() {
     setInput('');
     setTurns((t) => [...t, { role: 'user', content: message }]);
     setProgress('Starting…');
+    const started = epoch.current;
     try {
-      const res = await sendMessage(message, sessionId, setProgress);
+      const res = await sendMessage(message, sessionId, (p) => {
+        if (epoch.current === started) setProgress(p);
+      });
+      if (epoch.current !== started) {
+        refreshSessions();
+        return;
+      }
       setSessionId(res.session_id);
       setTurns((t) => [...t, { role: 'assistant', content: res.assistant_message }]);
       if (!res.needs_clarification) {
@@ -61,13 +70,15 @@ export default function Chat() {
       }
       refreshSessions();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Something went wrong.');
+      if (epoch.current === started) setError(e instanceof Error ? e.message : 'Something went wrong.');
     } finally {
-      setProgress(null);
+      if (epoch.current === started) setProgress(null);
     }
   }
 
   async function openSession(id: string) {
+    epoch.current += 1;
+    setProgress(null);
     try {
       const s = await getSession(id);
       setSessionId(s.id);
@@ -82,6 +93,8 @@ export default function Chat() {
   }
 
   function reset() {
+    epoch.current += 1;
+    setProgress(null);
     setSessionId(null);
     setTurns([]);
     setOptions([]);
@@ -91,8 +104,12 @@ export default function Chat() {
   }
 
   async function remove(id: string) {
-    await deleteSession(id);
-    if (id === sessionId) reset();
+    try {
+      await deleteSession(id);
+      if (id === sessionId) reset();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not delete that trip.');
+    }
     refreshSessions();
   }
 

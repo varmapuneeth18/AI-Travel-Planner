@@ -27,6 +27,7 @@ class Turn(BaseModel):
 
 class Session(BaseModel):
     id: str
+    owner: str = ""  # anonymous per-browser client id; sessions are only visible to their owner
     created_at: str
     updated_at: str
     title: str = "New trip"
