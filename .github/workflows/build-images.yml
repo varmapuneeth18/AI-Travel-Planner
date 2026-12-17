@@ -19,6 +19,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+      - name: Compute lowercase image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/api:latest" >> "$GITHUB_ENV"
       # Pull requests only verify that the image builds; publishing happens on main.
       - name: Login to GHCR
         if: github.event_name == 'push'
@@ -33,6 +35,6 @@ jobs:
           context: .
           file: deployment/Dockerfile
           push: ${{ github.event_name == 'push' }}
-          tags: ghcr.io/${{ github.repository }}/api:latest
+          tags: ${{ env.IMAGE }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
