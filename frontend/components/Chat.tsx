@@ -6,6 +6,7 @@ import { deleteSession, getSession, listSessions, sendMessage } from '@/lib/api'
 import type { SessionSummary, TripIntent, TripOption, Turn } from '@/lib/types';
 import OptionCard from './OptionCard';
 import OptionDetail from './OptionDetail';
+import OverBudgetDialog from './OverBudgetDialog';
 
 const Scene3D = dynamic(() => import('./Scene3D'), { ssr: false });
 
@@ -28,6 +29,7 @@ export default function Chat() {
   const [input, setInput] = useState('');
   const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [overBudget, setOverBudget] = useState<TripOption[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
   // Bumped whenever the user switches trip, so a slow answer can't overwrite the one now open.
   const epoch = useRef(0);
@@ -67,6 +69,7 @@ export default function Chat() {
         setOptions(res.options);
         setIntent(res.intent);
         setSelectedId(res.options[0]?.id ?? null);
+        setOverBudget(res.options.filter((o) => o.budget.within_budget === false));
       }
       refreshSessions();
     } catch (e) {
@@ -78,6 +81,7 @@ export default function Chat() {
 
   async function openSession(id: string) {
     epoch.current += 1;
+    setOverBudget([]);
     setProgress(null);
     try {
       const s = await getSession(id);
@@ -94,6 +98,7 @@ export default function Chat() {
 
   function reset() {
     epoch.current += 1;
+    setOverBudget([]);
     setProgress(null);
     setSessionId(null);
     setTurns([]);
@@ -118,6 +123,16 @@ export default function Chat() {
 
   return (
     <div className="min-h-screen bg-[#0b1121] text-white flex">
+      {overBudget.length > 0 && (
+        <OverBudgetDialog
+          options={overBudget}
+          onClose={() => setOverBudget([])}
+          onCheaper={() => {
+            setOverBudget([]);
+            submit('Make it cheaper');
+          }}
+        />
+      )}
       <aside className="no-print hidden md:flex w-64 shrink-0 flex-col border-r border-white/10 p-4 gap-3">
         <div className="flex items-center gap-2 font-bold">
           <span className="w-6 h-6 rounded-full bg-gradient-to-tr from-amber-400 to-orange-600" />
