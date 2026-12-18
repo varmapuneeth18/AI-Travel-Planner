@@ -1,14 +1,11 @@
 [
-  {
-    "query": "Plan a 5-day cultural trip to Japan from New York for 2 travelers",
-    "expected_fields": ["budget", "itinerary", "hotels_shortlist", "packing_list"]
-  },
-  {
-    "query": "Plan a 4-day budget trip to Lisbon focused on food and neighborhoods",
-    "expected_fields": ["budget", "itinerary"]
-  },
-  {
-    "query": "Plan a 7-day family vacation to London with rainy-day backup activities",
-    "expected_fields": ["budget", "itinerary", "hotels_shortlist"]
-  }
+  {"prompt": "3 days, $800 for two people, beaches and food, within 4 hours drive of San Jose, CA",
+   "days": 3, "budget_total": 800, "expect_mode": "discover", "min_options": 2},
+  {"prompt": "5 days in Lisbon, around 1500 EUR total, love food and walkable neighborhoods, flying from New York",
+   "days": 5, "expect_mode": "single_place", "min_options": 3},
+  {"prompt": "One day trip within 2 hours of Seattle, under $150, outdoorsy, we have a car",
+   "days": 1, "budget_total": 150, "expect_mode": "discover", "min_options": 1},
+  {"prompt": "Paris or Rome for 4 days, 3000 USD for two, from Chicago",
+   "days": 4, "expect_mode": "compare", "min_options": 2},
+  {"prompt": "somewhere warm next month", "expect_clarification": true}
 ]

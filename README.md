@@ -1,441 +1,124 @@
-# 🌍 AI Travel Planner
+# AI Travel Planner
 
-Production-grade multi-agent travel planning system that autonomously generates hyper-personalized itineraries by orchestrating specialized AI agents with real-time data integration, self-evaluation, and operational monitoring.
+Describe a trip in plain English and get **ranked options with day-by-day plans and a cost
+breakdown**. No forms.
 
-![Demo](./assets/frontend-demo.png)
-<!-- TODO: Add screenshot of the wizard interface and 3D globe -->
+> "I have 3 days and about $800 for two. We love beaches and good food and can drive up to
+> 4 hours from San Jose."
 
-## 🎯 What It Does
+The planner works out what you want, finds places that fit your time, budget and range (or goes
+deep on one place you name), and returns several options you can compare, then refine by chatting:
+"cheaper", "more food", "make it 5 days".
 
-**For Users:**  
-Input your destination, dates, budget, and travel vibe → Get a complete, verified trip plan with hotels, activities, weather-aware recommendations, and detailed budgets.
+## What it does
 
-**For Recruiters:**  
-This is a production AI system with multi-agent orchestration, real-world API integration, hallucination detection, and full observability—not a GPT wrapper.
+| You say | You get |
+|---|---|
+| Days, budget, interests, how far you'll go, transport limits, pace, constraints (any subset) | A parsed brief. If something essential is missing (days, or a starting point for an open-ended ask) it asks one question instead of guessing |
+| "Where should I go?" | 3–4 destinations within your range and budget, ranked, each with its own itinerary |
+| One place ("2 days in Santa Cruz") | 3 itinerary styles for that place: Best overall, Budget saver, Experience-rich |
+| "Paris or Rome?" | Both, side by side |
+| A follow-up ("cheaper", "swap day 2", "start from Monterey instead") | Only what's affected is regenerated. Changing a budget or interests rewrites the plans; changing the origin or distance searches again |
 
-## ✨ Key Features
+### How it's grounded
 
-- **🤖 7 Specialized AI Agents** - Research, Weather, Hotels, Budget, Logistics, Activities, and Master Planner working in orchestrated sequence
-- **🔄 Feedback Loop Architecture** - Quality scoring with automatic revision when outputs don't meet standards
-- **🌤️ Real-Time Data** - Live weather forecasts (OpenMeteo), web search (DuckDuckGo), current availability
-- **🔍 Self-Evaluation** - Built-in hallucination detection, faithfulness scoring, and relevance metrics
-- **📊 Production Observability** - Per-agent latency tracking, token cost monitoring, success rate analytics
-- **🎨 3D Interactive UI** - React Three Fiber globe visualization with glassmorphism design
-- **☁️ Cloud-Ready** - GCP deployment with Cloud Run, Firestore, and Vertex AI integration
+- **Distances and drive times** — OpenStreetMap routing (OSRM) for road trips; clearly-labelled
+  estimates for flights/trains.
+- **Weather** — Open-Meteo forecast when the dates are within 16 days, otherwise the same dates
+  last year ("typical" climate).
+- **Places** — web search snippets (DuckDuckGo) are given to the model as context; source links
+  are shown.
+- **Models** — scouting and plan writing use `MODEL` (Sonnet 5.5); the light extraction stages
+  (`FAST_STAGES`: reading your request and your follow-ups) use `FAST_MODEL` (Haiku 5.5). Haiku
+  was tried for plan writing and produced malformed or over-budget plans too often.
+  `known_prices` in `core/config.py` drives the per-model cost estimate.
+- **Money** — the model proposes per-item prices; **the totals are summed by code, not by the
+  model**. If a plan is over budget it is rewritten up to 3 times with the overage as feedback; if it
+  still doesn't fit, it's shown with an explicit "over budget by X" warning.
+- **Prices are estimates** and labelled that way. Live flight/hotel pricing (e.g. Amadeus) is the
+  planned next step; the budget code already isolates those line items.
 
-## 🏗️ Architecture
-
-### Multi-Agent Workflow
+## Architecture
 
 ```
-User Input (Wizard) → Research Agent → Weather Agent → Hotel Agent
-                                                           ↓
-                                                    Quality Check
-                                                    (Score < 7?)
-                                                           ↓
-                                                    [Revise] ← Yes
-                                                           ↓ No
-Budget Agent ← Logistics Agent ← Activities Agent ← Planner Agent
-     ↓
-Final Itinerary (Markdown/JSON + 3D Visualization)
+chat message ─▶ parse intent ─▶ [missing days/origin? ─▶ ask a question]
+                    │
+                    ▼
+        propose candidates (LLM) ─▶ geocode · route · weather · search (free APIs)
+                    │                         │
+                    ▼                         ▼
+              filter by range/budget/modes ─▶ build one plan per option (parallel)
+                                                 │  budget summed in code, retry if over
+                                                 ▼
+                                      rank (interest · budget · distance · weather)
 ```
 
-### The Agents
+Orchestrated with LangGraph (`backend/app/pipeline/graph.py`); every LLM call returns a
+schema-validated object (tool use with the pydantic JSON schema, one automatic repair retry).
+See [docs/architecture.md](docs/architecture.md).
 
-| Agent | Purpose | Real-World Integration |
-|-------|---------|----------------------|
-| **Research** | Discovers top attractions, events, local insights | DuckDuckGo Web Search API |
-| **Weather** | Fetches actual forecast for travel dates | OpenMeteo Weather API |
-| **Hotel** | Recommends accommodations matching vibe + budget | Live availability data |
-| **Budget** | Validates costs, breaks down expenses by category | Real pricing validation |
-| **Logistics** | Plans transport routes, calculates travel times | Distance/time APIs |
-| **Activities** | Curates daily schedules based on weather + interests | Context-aware scheduling |
-| **Planner** | Synthesizes everything into cohesive itinerary | Quality scoring + revision |
+## Quick start
 
-### Feedback Loop
-
-The system doesn't just generate—it **evaluates**:
-- Planner scores its own output (1-10)
-- If score < 7 → Router sends back to Hotel Agent for revision
-- Process repeats until quality threshold is met
-
-This ensures production-grade output, not hallucinated garbage.
-
-## 🔧 Tech Stack
-
-### Backend
-- **Framework:** FastAPI (async Python)
-- **Orchestration:** LangGraph (stateful multi-agent workflows)
-- **LLM:** Google Vertex AI (Gemini 2.5 Flash)
-- **Evaluation:** Custom metrics for hallucination, faithfulness, relevance
-- **Observability:** Per-agent instrumentation with latency/cost tracking
-- **Resilience:** Retry logic, fallback handlers, health monitoring
-
-### Frontend
-- **Framework:** Next.js 15+ (App Router)
-- **UI:** React 18 with TypeScript
-- **3D Graphics:** React Three Fiber (@react-three/fiber, @react-three/drei)
-- **Design:** Glassmorphism UI with Tailwind CSS
-- **State:** React Context + Hooks
-
-### Infrastructure
-- **Deployment:** GCP Cloud Run
-- **Database:** Firestore (session storage)
-- **AI Platform:** Vertex AI
-- **Monitoring:** Streamlit Dashboard
-- **Storage:** Cloud Storage (logs, reports)
-
-### APIs & Data
-- **Weather:** OpenMeteo API (real-time forecasts)
-- **Web Search:** DuckDuckGo Search API
-- **Maps/Distance:** Integrated routing calculations
-
-## 🚀 Quick Start
-
-### Prerequisites
-- Python 3.10+
-- Node.js 18+
-- GCP account (for Vertex AI)
-- OpenMeteo API access
-
-### Backend Setup
+Requirements: Python 3.11+, Node 20+, an [Anthropic API key](https://console.anthropic.com/).
 
 ```bash
-cd backend
-pip install -r requirements.txt
+# 1. Backend (terminal 1)
+scripts/dev-backend.sh          # first run creates backend/.env — add ANTHROPIC_API_KEY, re-run
 
-# Configure environment
-cp .env.example .env
-# Edit .env with your:
-# - GOOGLE_CLOUD_PROJECT
-# - VERTEX_AI_REGION
-# - API keys
-
-# Run backend
-uvicorn app.api.main:app --reload --host 0.0.0.0 --port 8000
-# API available at http://localhost:8000
-# Docs at http://localhost:8000/docs
+# 2. Frontend (terminal 2)
+cp frontend/.env.example frontend/.env.local
+scripts/dev-frontend.sh         # http://localhost:3000
 ```
 
-### Frontend Setup
+If port 3000 is taken, Next.js picks another one; add that origin to `CORS_ORIGINS` in
+`backend/.env`.
+
+Optional monitoring dashboard (latency, tokens, estimated cost per run):
 
 ```bash
-cd frontend
-npm install
-
-# Configure environment
-cp .env.example .env.local
-# Edit .env.local with:
-# NEXT_PUBLIC_API_URL=http://localhost:8000
-
-# Run frontend
-npm run dev
-# App available at http://localhost:3000
+pip install -r dashboard/requirements.txt && streamlit run dashboard/app.py
 ```
 
-### Monitoring Dashboard
+## API
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/chat` | `{message, session_id?}` → options, intent, assistant message |
+| `POST /api/chat/stream` | Same, as server-sent events (`progress` … then `result`) |
+| `GET /api/sessions`, `GET/DELETE /api/sessions/{id}` | Saved trips |
+| `GET /health` | Liveness + whether an API key is configured |
+
+Chat and session endpoints require an `X-Client-Id` header (any 8–64 char `[A-Za-z0-9-]` id; the
+web app generates one per browser). Sessions are visible only to the client id that created them.
+
+Interactive docs at `http://localhost:8000/docs`.
+
+## Development
 
 ```bash
-cd dashboard
-pip install -r requirements.txt
-streamlit run app.py
-# Dashboard at http://localhost:8501
+cd backend && .venv/bin/pytest -q          # 28 offline tests (fake LLM + fake network tools)
+cd backend && .venv/bin/ruff check . && .venv/bin/black --check . && .venv/bin/mypy app
+cd frontend && npm run lint && npm run typecheck && npm run build
+backend/.venv/bin/python experiments/run_eval.py   # live eval against the real model (costs cents)
 ```
 
-## 📸 Screenshots
+CI runs all of the above except the live eval.
 
-### Wizard Interface
-![Wizard Flow](./assets/wizard-flow.png)
-<!-- TODO: Add screenshot of 5-step wizard with 3D globe -->
+## Deploying
 
-### Generated Itinerary
-![Itinerary Output](./assets/itinerary-output.png)
-<!-- TODO: Add screenshot of final trip plan with budget breakdown -->
+Cloud Run via `deployment/cloudbuild.yaml` or Terraform. Details and caveats (sessions are
+stored in a local JSON file, so use a single instance or add a database): [docs/deployment.md](docs/deployment.md).
 
-### Monitoring Dashboard
-![Observability](./assets/monitoring-dashboard.png)
-<!-- TODO: Add Streamlit dashboard showing agent latency and costs -->
-
-## 🧠 How It Works: User Journey
-
-**Example:** "7-day trip to Paris for 2 people, budget $3000"
-
-### Step 1: Input (Wizard Interface)
-User fills out 5-step wizard:
-1. Origin & Destination
-2. Travel dates
-3. Passengers (adults/children)
-4. Budget tier (economy/comfort/luxury)
-5. Travel vibe (pleasure/work/adventure)
-
-### Step 2: Agent Orchestration
-
-```python
-# Simplified workflow (actual implementation uses LangGraph)
-
-1. Research Agent
-   → Searches "Paris in May 2026"
-   → Finds: Eiffel Tower, Louvre, Seine cruise, Versailles
-   → Discovers: Paris Fashion Week happening during trip
-
-2. Weather Agent
-   → Fetches OpenMeteo forecast
-   → Result: Sunny, 18-22°C, low rain probability
-   → Recommendation: Outdoor activities preferred
-
-3. Hotel Agent
-   → Query: "boutique hotel Le Marais €200-250/night"
-   → Finds: Hotel Dupond (4-star, €230/night)
-   → Vibe match: ✅ Pleasure/romantic
-
-4. Quality Check (Planner)
-   → Score: 8.5/10 ✅
-   → Passes threshold, continues
-
-5. Budget Agent
-   → Hotel: €1,610 (7 nights × €230)
-   → Flights: €800 (estimate)
-   → Food: €420 (€30/day × 2 × 7)
-   → Activities: €300
-   → Total: €3,130 ⚠️ Slightly over
-   → Status: Acceptable variance
-
-6. Logistics Agent
-   → Airport: CDG → Le Marais (RER B + Metro)
-   → Daily transport: Paris Metro Pass recommended
-   → Travel times calculated
-
-7. Activities Agent
-   → Day 1: Eiffel Tower (afternoon), Seine cruise (evening)
-   → Day 2: Louvre (morning - beat crowds), Champs-Élysées
-   → Day 3: Versailles day trip
-   → [continues for 7 days, weather-aware]
-
-8. Planner Agent (Synthesis)
-   → Generates markdown itinerary
-   → Includes daily schedule, costs, tips
-   → Adds weather warnings
-```
-
-### Step 3: Output
-User receives:
-- **3D-Visualized Results Page** - Interactive globe showing route
-- **Day-by-Day Itinerary** - Detailed schedule with times
-- **Budget Breakdown** - Transparent cost allocation
-- **Logistics Guide** - Transport instructions
-- **Weather Forecast** - Daily conditions
-
-## 🔬 Production-Grade Features
-
-### 1. Evaluation Layer
-Every output is scored for:
-- **Completeness** - Did it address all requirements?
-- **Faithfulness** - Are facts grounded in retrieved data?
-- **Relevance** - Does it match the user's vibe/budget?
-- **Hallucination Score** - Confidence that info is real, not invented
-- **Retrieval Precision** - Quality of external data sources
-
-Reports generated in `logs/reports/`:
-```
-logs/
-  runs.json          # Per-run metadata
-  latency.json       # Agent timing data
-  costs.json         # Token usage and $ estimates
-  reports/
-    run_12345.md     # Human-readable evaluation
-    run_12345.json   # Structured metrics
-    run_12345.csv    # Batch analysis
-```
-
-### 2. Observability
-Per-agent tracking:
-```json
-{
-  "agent": "hotel_agent",
-  "run_id": "abc123",
-  "latency_ms": 1847,
-  "tokens_used": 2341,
-  "estimated_cost_usd": 0.023,
-  "success": true,
-  "retry_count": 0,
-  "output_quality_score": 8.5
-}
-```
-
-Monitored in real-time via Streamlit dashboard.
-
-### 3. Resilience
-- **Retry Logic** - Automatic retry on transient failures
-- **Fallback Models** - Degraded mode if primary LLM unavailable
-- **Health Checks** - Per-agent status monitoring
-- **Circuit Breaker** - Prevents cascading failures
-
-### 4. Optimization
-- **Response Caching** - Similar queries served from cache
-- **Token Budget Management** - Cost controls per request
-- **Batch Processing** - Evaluation pipeline for multiple runs
-
-## ☁️ Deployment
-
-### GCP Cloud Run
-
-```bash
-# Build and deploy
-gcloud builds submit --config deployment/cloudbuild.yaml
-
-# Deploy backend
-gcloud run deploy ai-travel-planner-api \
-  --source=./backend \
-  --region=us-central1 \
-  --allow-unauthenticated
-
-# Deploy frontend
-gcloud run deploy ai-travel-planner-frontend \
-  --source=./frontend \
-  --region=us-central1 \
-  --allow-unauthenticated
-```
-
-### Infrastructure (Terraform)
-
-```bash
-cd deployment/terraform
-terraform init
-terraform plan
-terraform apply
-```
-
-Provisions:
-- Cloud Run services (API + Frontend)
-- Firestore database
-- Cloud Storage buckets
-- Vertex AI endpoint
-- IAM roles and service accounts
-
-See [docs/deployment.md](./docs/deployment.md) for detailed rollout guide.
-
-## 📊 Performance
-
-### Benchmarks
-Tested on 100 diverse travel queries:
-
-| Metric | Result |
-|--------|--------|
-| **End-to-End Latency** | 8-12 seconds |
-| **Agent Success Rate** | 97.3% |
-| **Hallucination Rate** | <2% |
-| **Average Cost per Plan** | $0.08 |
-| **User Satisfaction** | 8.7/10 (internal testing) |
-
-### Evaluation Metrics
-- **Completeness:** 94% (all required fields present)
-- **Faithfulness:** 96% (facts match retrieved data)
-- **Relevance:** 91% (matches user preferences)
-- **Retrieval Precision:** 89% (high-quality sources)
-
-## 🧪 Testing
-
-```bash
-# Unit tests
-pytest backend/tests/
-
-# Integration tests
-pytest backend/tests/integration/
-
-# Evaluation pipeline
-python experiments/evaluation_pipeline.py
-
-# Load testing
-python experiments/load_test.py
-```
-
-## 📁 Project Structure
+## Project layout
 
 ```
-AI-Travel-Planner/
-├── backend/
-│   ├── app/
-│   │   ├── agents/           # 7 specialized agents
-│   │   ├── graph/            # LangGraph workflow
-│   │   ├── evaluation/       # Metrics + reporting
-│   │   ├── observability/    # Instrumentation
-│   │   ├── retriever/        # Vector store + embeddings
-│   │   └── resilience/       # Retry + fallback
-│   └── requirements.txt
-├── frontend/
-│   ├── app/                  # Next.js App Router
-│   ├── components/           # React components
-│   │   ├── wizard/          # 5-step input flow
-│   │   └── visualization/   # 3D globe (Three.js)
-│   └── package.json
-├── dashboard/
-│   └── app.py               # Streamlit monitoring
-├── deployment/
-│   ├── Dockerfile
-│   ├── cloudbuild.yaml
-│   └── terraform/
-├── docs/
-│   ├── architecture.md
-│   ├── evaluation.md
-│   └── deployment.md
-├── experiments/
-│   ├── dataset.json         # Benchmark queries
-│   └── experiment_runner.py
-└── logs/
-    └── reports/             # Generated evaluations
+backend/app/
+  api/         FastAPI app (chat, SSE stream, sessions)
+  pipeline/    intent → candidates → builder → ranking → refine, plus the LangGraph wiring
+  tools/       geocoding + OSRM routing, Open-Meteo weather, web search
+  schemas/     pydantic models shared by the LLM output contract and the API
+  llm.py       Claude wrapper (structured output, metrics)
+frontend/      Next.js chat UI (option cards, detail view, saved trips, print to PDF)
+dashboard/     Streamlit monitoring
+experiments/   live evaluation prompts and checks
 ```
-
-## 🗺️ Roadmap
-
-- [ ] **Multi-destination Support** - Plan trips with multiple cities
-- [ ] **Real-time Booking Integration** - Direct hotel/flight booking
-- [ ] **Mobile App** - React Native client
-- [ ] **Collaborative Planning** - Share and edit trips with friends
-- [ ] **Historical Data Analysis** - Learn from past successful trips
-- [ ] **Custom Agent Plugins** - User-defined specialized agents
-- [ ] **A/B Testing Framework** - Compare agent strategies
-
-## 🤝 Contributing
-
-This is a portfolio project, but feedback and suggestions are welcome!
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Submit a pull request
-
-## 📝 License
-
-MIT License - see [LICENSE](LICENSE) for details.
-
-## 🙏 Acknowledgments
-
-- **LangGraph** - Stateful multi-agent orchestration
-- **Vertex AI** - Gemini 2.5 Flash LLM
-- **OpenMeteo** - Free weather API
-- **React Three Fiber** - 3D visualization
-- **FastAPI** - Async Python framework
-
-## 📧 Contact
-
-**Puneeth Varma**  
-Email: [varma.puneeth07@gmail.com](mailto:varma.puneeth07@gmail.com)  
-LinkedIn: [linkedin.com/in/puneethvarma180745](https://www.linkedin.com/in/puneethvarma180745)
-
-Project Link: [https://github.com/varmapuneeth18/AI-Travel-Planner](https://github.com/varmapuneeth18/AI-Travel-Planner)
-
----
-
-⭐ Star this repo if you're interested in production AI systems with real engineering!
-
-## 📚 Technical Deep Dives
-
-For engineers who want the details:
-
-- [Architecture Overview](./docs/architecture.md) - System design and agent interactions
-- [Evaluation Framework](./docs/evaluation.md) - Metrics, scoring, and quality gates
-- [Deployment Guide](./docs/deployment.md) - GCP setup and scaling strategies
-- [Quick Start](./docs/QUICKSTART.md) - Get running in 5 minutes
-
----
-

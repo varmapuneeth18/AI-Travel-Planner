@@ -22,17 +22,27 @@ variable "region" {
   default = "us-central1"
 }
 
-resource "google_storage_bucket" "logs" {
-  name                        = "${var.project_id}-travel-planner-logs"
-  location                    = var.region
-  uniform_bucket_level_access = true
+variable "frontend_origin" {
+  type = string
 }
 
-resource "google_firestore_database" "default" {
-  project     = var.project_id
-  name        = "(default)"
-  location_id = var.region
-  type        = "FIRESTORE_NATIVE"
+# Create the secret value yourself: `gcloud secrets versions add anthropic-api-key --data-file=-`
+resource "google_secret_manager_secret" "anthropic" {
+  secret_id = "anthropic-api-key"
+  replication {
+    auto {}
+  }
+}
+
+resource "google_service_account" "api" {
+  account_id   = "travel-planner-api"
+  display_name = "AI Travel Planner API"
+}
+
+resource "google_secret_manager_secret_iam_member" "api_reads_key" {
+  secret_id = google_secret_manager_secret.anthropic.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.api.email}"
 }
 
 resource "google_cloud_run_v2_service" "api" {
@@ -40,20 +50,26 @@ resource "google_cloud_run_v2_service" "api" {
   location = var.region
 
   template {
+    service_account = google_service_account.api.email
     scaling {
       min_instance_count = 0
-      max_instance_count = 10
+      max_instance_count = 1 # sessions are a local file: one instance only
     }
 
     containers {
       image = "gcr.io/${var.project_id}/travel-planner-api"
       env {
-        name  = "LOGS_DIR"
-        value = "/app/logs"
+        name  = "CORS_ORIGINS"
+        value = var.frontend_origin
       }
       env {
-        name  = "ENABLE_RAG"
-        value = "true"
+        name = "ANTHROPIC_API_KEY"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.anthropic.secret_id
+            version = "latest"
+          }
+        }
       }
     }
   }

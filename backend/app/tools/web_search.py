@@ -1,42 +1,22 @@
-from langchain_core.tools import tool
-from typing import List, Dict, Any
+from __future__ import annotations
+
+import asyncio
 from functools import lru_cache
 
 
-@lru_cache(maxsize=128)
-def _cached_search(query: str, max_results: int) -> List[Dict[str, Any]]:
-    from duckduckgo_search import DDGS
+@lru_cache(maxsize=256)
+def _search(query: str, max_results: int) -> tuple[tuple[str, str, str], ...]:
+    from ddgs import DDGS
 
     with DDGS() as ddgs:
-        results = list(ddgs.text(query, max_results=max_results))
+        rows = list(ddgs.text(query, max_results=max_results))
+    return tuple((r.get("title", ""), r.get("href", ""), r.get("body", "")) for r in rows)
 
-    formatted_results = []
-    for r in results:
-        formatted_results.append({
-            "title": r.get("title", ""),
-            "url": r.get("href", r.get("link", "")),
-            "snippet": r.get("body", r.get("snippet", ""))
-        })
-    return formatted_results
 
-@tool
-def web_search_tool(query: str, max_results: int = 3) -> List[Dict[str, Any]]:
-    """
-    Search the web using DuckDuckGo for travel information.
-
-    Args:
-        query: Search query string
-        max_results: Maximum number of results to return (default: 6)
-
-    Returns:
-        List of search results with title, url, and snippet
-    """
+async def web_search(query: str, max_results: int = 4) -> list[dict[str, str]]:
+    """DuckDuckGo results as {title, url, snippet}; empty list on any failure."""
     try:
-        return _cached_search(query, max_results)
-
-    except Exception as e:
-        return [{
-            "title": "Search Error",
-            "url": "",
-            "snippet": f"Unable to fetch search results: {str(e)}"
-        }]
+        rows = await asyncio.wait_for(asyncio.to_thread(_search, query, max_results), timeout=10)
+    except Exception:
+        return []
+    return [{"title": t, "url": u, "snippet": s} for t, u, s in rows]

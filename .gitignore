@@ -6,3 +6,9 @@ __pycache__/
 .cache/
 .DS_Store
 logs/
+backend/.cache.sqlite
+
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+frontend/.env.local
