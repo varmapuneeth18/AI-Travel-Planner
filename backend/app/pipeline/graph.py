@@ -85,7 +85,9 @@ def build_graph(deps: Deps):
 
 async def run_graph(deps: Deps, initial: PState, on_progress=None) -> PState:
     """Run the graph, reporting node completions, and return the merged final state."""
-    graph = build_graph(deps)
+    if deps.graph is None:
+        deps.graph = build_graph(deps)
+    graph = deps.graph
     final: dict[str, Any] = dict(initial)
     async for update in graph.astream(initial, stream_mode="updates"):
         for node, delta in update.items():
