@@ -1,0 +1,30 @@
+steps:
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      - build
+      - -f
+      - frontend/Dockerfile
+      - --build-arg
+      - NEXT_PUBLIC_API_URL=${_API_URL}
+      - -t
+      - ${_IMAGE}
+      - frontend
+  - name: "gcr.io/cloud-builders/docker"
+    args: ["push", "${_IMAGE}"]
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE_NAME}
+      - --image=${_IMAGE}
+      - --region=${_REGION}
+      - --platform=managed
+      # The website itself is meant to be public; it holds no secrets.
+      - --allow-unauthenticated
+      - --max-instances=2
+substitutions:
+  _IMAGE: "gcr.io/$PROJECT_ID/travel-planner-web"
+  _SERVICE_NAME: "travel-planner-web"
+  _REGION: "us-central1"
+  _API_URL: "https://set-me.example.com"
