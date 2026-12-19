@@ -1,24 +1,35 @@
 # Deployment
 
-## Backend (Cloud Run)
+## One-command deploy (Cloud Run, your own project)
+
+Prerequisites: a Google Cloud project with **billing linked**, and `gcloud` signed in.
 
 ```bash
-# one-time: store the key
-gcloud secrets create anthropic-api-key --replication-policy=automatic
-printf '%s' "$ANTHROPIC_API_KEY" | gcloud secrets versions add anthropic-api-key --data-file=-
-
-# build, push, deploy
-gcloud builds submit --config deployment/cloudbuild.yaml \
-  --substitutions=_FRONTEND_ORIGIN=https://your-frontend.example.com
+PROJECT=<your-project-id> scripts/deploy-gcp.sh            # API stays private
+PROJECT=<your-project-id> scripts/deploy-gcp.sh --public   # also opens the API (see below)
 ```
 
-The Cloud Run service account needs `roles/secretmanager.secretAccessor` on the secret.
-`deployment/terraform/main.tf` creates the same service and secret container.
-(Terraform is provided but not exercised in CI; run `terraform plan` before applying.)
+It enables the services, creates the `anthropic-api-key` secret (you paste the key at a hidden
+prompt the first time), builds and deploys the API (one instance), builds and deploys the web app
+pointed at the API, sets the API's CORS origin to the web app, and health-checks. It refuses to
+run against `interstate-dev`. Re-running is safe.
 
-## Frontend
+Before `--public`: set a monthly spend limit in the Anthropic console (Billing > Limits). A public
+API spends your credits.
 
-Any Next.js host. Set `NEXT_PUBLIC_API_URL` to the backend URL at **build time**.
+Test a private API without opening it:
+`gcloud run services proxy travel-planner-api --region us-central1 --project <id>`.
+
+### If a step fails
+- `UREQ_PROJECT_BILLING_NOT_FOUND`: billing isn't linked to the project.
+- Cloud Build permission errors on deploy: grant the build service account
+  `roles/run.admin` and `roles/iam.serviceAccountUser` (new projects sometimes need this).
+- Browser says CORS error: `CORS_ORIGINS` on the API must equal the web app's URL exactly.
+- The web app shows "Failed to fetch": the API is still private; re-run with `--public`.
+- Frontend changes `NEXT_PUBLIC_API_URL` only at **build** time; re-run to rebuild it.
+
+Manual equivalents: `deployment/cloudbuild.yaml` (API), `deployment/cloudbuild-frontend.yaml`
+(web), `deployment/terraform/main.tf` (API only; not exercised in CI).
 
 ## Caveats
 

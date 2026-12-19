@@ -17,6 +17,8 @@ steps:
       # Sessions live in a local file, so exactly one instance must serve every request.
       - --max-instances=1
       - --concurrency=10
+      # A plan takes 1-1.5 minutes; the default 5 minute timeout is plenty, set explicitly.
+      - --timeout=300
       - --set-secrets=ANTHROPIC_API_KEY=anthropic-api-key:latest
       - --set-env-vars=CORS_ORIGINS=${_FRONTEND_ORIGIN}
 substitutions:
